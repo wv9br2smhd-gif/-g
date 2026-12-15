@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>カブリ禁止</title>
+<meta name="description" content="テーブルを囲んで遊ぶ同時選択カードゲーム。結果では全員が選んだカードを指さしで示す。ホストが部屋を作り、招待コードで友だちが参加する。場に並んだ人数より1枚多いカードから欲しい1枚を同時に選び、ほかの人とかぶらなければ点がもらえる。数字は1〜10。取ったスキルカード（ゼロ・掃除機・強奪・バリア）を手札として使え、一攫千金やカジノ風ルーレットのカードもある。CPUと練習もできる。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+Rounded+1c:wght@500;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: にぎやかなパーティーゲーム、テレビのクイズ番組のセット
+   IDEA: 黄色いテーブルに配られたトランプ風のカード
+   PICTURE: 場のカードそのものが主役、得点はメーターで
+   COLOUR and TYPE: 黄 #ffd23f 地、墨 #1b1b3a、コバルト、赤。Dela Gothic One + M PLUS Rounded
+   LAYOUT: 1カラム、スマホ優先、カードは2〜4列のグリッド */
+:root{color-scheme:light dark;--bg:light-dark(#ffd23f,#17172e);--ink:light-dark(#1b1b3a,#fff6d6);--card:light-dark(#fffdf5,#25254a);--line:light-dark(#1b1b3a,#fff6d6);--blue:#2f5bff;--red:#ff4b3e;--teal:#14b8a6;--soft:light-dark(#00000014,#ffffff14)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.55 "M PLUS Rounded 1c",system-ui,sans-serif;overflow-x:clip;min-height:100vh}
+h1,h2,.big,.disp{font-family:"Dela Gothic One","M PLUS Rounded 1c",sans-serif;font-weight:400;line-height:1.05}
+button{font:inherit;cursor:pointer;min-height:44px;border-radius:14px;border:3px solid var(--line);background:var(--card);color:var(--ink);padding:8px 16px;font-weight:800;box-shadow:0 4px 0 var(--line);transition:transform .08s}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 var(--line)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+.pri{background:var(--blue);color:#fff}
+input{font:inherit;font-size:16px;min-height:48px;border:3px solid var(--line);border-radius:14px;padding:8px 14px;background:var(--card);color:var(--ink);width:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1200px;margin:0 auto;padding:clamp(18px,4vw,40px) max(4vw,14px) 60px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.logo{font-size:clamp(34px,9vw,52px);margin:0;letter-spacing:.02em}
+.pill{display:inline-flex;align-items:center;gap:6px;border:3px solid var(--line);border-radius:999px;padding:4px 12px;background:var(--card);font-weight:800;white-space:nowrap}
+.panel{background:var(--card);border:3px solid var(--line);border-radius:20px;padding:18px;box-shadow:0 6px 0 var(--line);margin-bottom:18px}
+.panel h2{font-size:22px;margin:0 0 12px}
+.stack{display:grid;gap:12px}
+.row2{display:flex;gap:10px;flex-wrap:wrap}.row2>*{flex:1 1 140px}
+.note{font-size:14px;opacity:.8;margin:6px 0 0}
+.err{color:var(--red);font-weight:800}
+.code{font-family:"Dela Gothic One",sans-serif;font-size:clamp(44px,14vw,72px);letter-spacing:.12em;line-height:1;margin:4px 0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.chip{border:2px solid var(--line);border-radius:999px;padding:4px 12px;background:var(--soft);font-weight:800;font-size:14px;display:inline-flex;align-items:center;gap:6px}
+.chip button{min-height:28px;padding:0 8px;box-shadow:none;border-width:2px;font-size:13px}
+.seg{display:flex;gap:8px;flex-wrap:wrap}.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.hero{margin:10px 0 22px}
+.hero p{margin:6px 0 0;font-size:17px}
+.rules{margin:0;padding-left:1.2em}.rules li{margin:4px 0}
+</style>
+<style>
+.tb{position:relative;width:calc(100% + 2*max(4vw,14px) - 8px);margin:6px calc(4px - max(4vw,14px)) 4px;aspect-ratio:1/1.6;user-select:none}
+@media(min-width:600px){.tb{aspect-ratio:4/3.3;width:100%;margin:6px 0 4px}.turnlbl{top:15%}.tb .cards{inset:21% 16% 19%}}
+.felt{position:absolute;inset:8.5% 6.5%;border-radius:50%;background:radial-gradient(ellipse at 50% 40%,#3a63e8,#1d3aa8 70%);border:clamp(8px,2.4vw,14px) solid #8a5a2b;box-shadow:inset 0 0 0 3px #b07a3f,inset 0 10px 30px #0006,0 8px 0 var(--line),0 0 0 3px var(--line)}
+.turnlbl{position:absolute;left:50%;top:10.5%;transform:translateX(-50%);color:#ffffffcc;font:400 clamp(12px,3.2vw,15px) "Dela Gothic One",sans-serif;white-space:nowrap;pointer-events:none}
+.cards{position:absolute;inset:16% 18% 15%;display:grid;place-content:center;gap:6px}
+.cd{position:relative;aspect-ratio:5/7;container-type:inline-size;border:1.5px solid #c9c2ad;border-radius:10%/7%;background:linear-gradient(160deg,#fff,#f6f1e3);color:#1b1b3a;box-shadow:0 3px 0 #0b1a55,0 4px 10px #0005;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;cursor:pointer;overflow:hidden;transition:transform .12s;--sc:#1b1b3a}
+.tb.anim .cd{animation:deal .45s cubic-bezier(.2,.8,.3,1.2) both;animation-delay:calc(var(--i)*55ms)}
+.cd[data-sel=true]{transform:translateY(-6px) scale(1.07);box-shadow:0 0 0 4px #ffd23f,0 6px 0 #0b1a55;z-index:1}
+.cd.off{cursor:default}
+.cd .ix{position:absolute;top:5cqw;left:6cqw;display:flex;flex-direction:column;align-items:center;line-height:.95;color:var(--sc);font:400 20cqw "Dela Gothic One",sans-serif}
+.cd .ix i{font-style:normal;font-size:17cqw;font-family:system-ui,sans-serif}
+.cd .ix.br{display:none;top:auto;left:auto;bottom:5cqw;right:6cqw;transform:rotate(180deg)}
+.cd .no{position:absolute;top:5cqw;right:7cqw;font:800 13cqw "M PLUS Rounded 1c",sans-serif;opacity:.55}
+.cd .big{font-size:50cqw;color:var(--sc)}
+.cd .mid{display:grid;gap:2cqw;width:100%;padding:0 9cqw}
+.cd .ln{display:flex;justify-content:space-between;align-items:center;gap:3cqw;font-weight:800;font-size:15cqw;line-height:1.1}
+.cd .ln em{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5cqw;padding:1cqw 4cqw;background:var(--pc,#eee);color:#1b1b3a}
+.cd .ln b{font:400 27cqw "Dela Gothic One",sans-serif;color:var(--sc)}
+.cd .ln.oth em{background:none;padding:0}
+.cd .ttl{font-weight:800;font-size:15cqw;color:var(--sc);line-height:1.1}
+@container (min-width:84px){.cd .ix.br{display:flex}}
+@container (max-width:62px){.cd .ix{font-size:24cqw}.cd .ix i{display:none}.cd .no{display:none}}
+.k-lo{--sc:#2f5bff}.k-hi{--sc:#c0287a}.k-skill{--sc:#e5281b}.k-bar{--sc:#0d8f80}
+.k-skill{background:linear-gradient(160deg,#fff,#ffe6e2)}.k-bar{background:linear-gradient(160deg,#fff,#dcf7f2)}
+.cd.clash{filter:grayscale(.7);opacity:.8}.cd.clash::after{content:"かぶり";position:absolute;top:42%;left:-10%;right:-10%;transform:rotate(-18deg);background:var(--red);color:#fff;font:400 16cqw "Dela Gothic One",sans-serif;border-block:2px solid #1b1b3a}
+.cd.gone{opacity:.35}
+.cd.got{box-shadow:0 0 0 3px #fff,0 3px 0 #0b1a55}
+@keyframes deal{from{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(-25deg) scale(.4)}}
+.tk{position:absolute;inset:0;pointer-events:none;z-index:5}
+.tok{position:absolute;width:var(--ts,30px);height:var(--ts,30px);margin:calc(var(--ts,30px)/-2) 0 0 calc(var(--ts,30px)/-2);border-radius:50%;background:var(--pc);border:2.5px solid #1b1b3a;color:#1b1b3a;display:grid;place-items:center;font:400 calc(var(--ts,30px)*.5) "Dela Gothic One",sans-serif;box-shadow:0 3px 0 #0b1a55,0 4px 8px #0006}
+.tok.ghost{opacity:.6;border-style:dashed;animation:bob 1s ease-in-out infinite alternate}
+@keyframes bob{to{translate:0 -4px}}
+.flt{position:absolute;transform:translate(-50%,-100%);font:400 clamp(30px,9vw,42px) "Dela Gothic One",sans-serif;color:#ffd23f;-webkit-text-stroke:1.5px #1b1b3a;text-shadow:0 3px 0 #1b1b3a;white-space:nowrap;pointer-events:none;z-index:8;opacity:0;animation:flt 2s ease-out forwards}
+.flt.neg{color:#ff6b5e}
+@keyframes flt{0%{opacity:0;transform:translate(-50%,-40%) scale(.4)}15%{opacity:1;transform:translate(-50%,-100%) scale(1.3)}30%{opacity:1;transform:translate(-50%,-100%) scale(1)}85%{opacity:1;transform:translate(-50%,-150%)}100%{opacity:0;transform:translate(-50%,-180%)}}
+.seat .pt.bump{animation:bump .5s ease-out}
+@keyframes bump{40%{transform:scale(1.35);background:#ffd23f;color:#1b1b3a}}
+@keyframes drawl{to{stroke-dashoffset:0}}@keyframes pop{to{opacity:1}}
+.seat{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:1px;width:clamp(64px,19vw,96px);z-index:4;pointer-events:none}
+.av{width:clamp(38px,11vw,50px);aspect-ratio:1;border-radius:50%;border:3px solid var(--line);background:var(--pc);color:#1b1b3a;display:grid;place-items:center;font:400 clamp(16px,5vw,22px) "Dela Gothic One",sans-serif;box-shadow:0 3px 0 var(--line);position:relative}
+.seat.me .av{width:clamp(46px,13vw,58px);outline:3px solid var(--card);outline-offset:-1px}
+.seat .nmx{background:var(--card);border:2px solid var(--line);border-radius:8px;padding:0 6px;font-size:12px;font-weight:800;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seat .pt{font:400 clamp(19px,5.4vw,24px)/1.15 "Dela Gothic One",sans-serif;display:flex;align-items:center;gap:3px;background:var(--ink);color:var(--bg);border-radius:10px;padding:1px 9px;margin-top:1px}
+.seat .pt .sh{width:16px;height:16px}
+.seat .bub{position:absolute;top:-14px;white-space:nowrap;font-size:11px;font-weight:800;background:#fff;color:#1b1b3a;border:2px solid #1b1b3a;border-radius:10px;padding:0 6px}
+.seat .bub.ok{background:#1b1b3a;color:#ffd23f}
+.seat.win .av{animation:hop .6s ease-in-out infinite alternate}@keyframes hop{to{transform:translateY(-6px)}}
+.stage{display:grid;gap:14px}
+@media(min-width:760px){.stage{grid-template-columns:minmax(0,1fr) 240px;align-items:start}}
+.lst{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.lst li{display:grid;grid-template-columns:30px 1fr;gap:8px;align-items:center;background:var(--card);border:2px solid var(--line);border-radius:12px;padding:6px 8px;cursor:pointer;font-size:13px;line-height:1.35}
+.lst li[data-on=true]{outline:3px solid var(--blue);outline-offset:1px}
+.lst li.x{opacity:.5}
+.lst .n{width:30px;height:40px;border-radius:5px;border:1.5px solid #c9c2ad;background:#fff;color:var(--sc,#1b1b3a);display:grid;place-items:center;font:400 13px "Dela Gothic One",sans-serif}
+.lst b{display:block;font-size:14px}.lst small{display:block;opacity:.75}
+.lst .pk{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}.lst .pk span{font-size:11px;font-weight:800;border:1.5px solid var(--line);border-radius:6px;padding:0 5px;background:var(--pc)}
+.side h3{margin:0 0 8px;font:400 18px "Dela Gothic One",sans-serif}
+.tab,.close{display:none}
+.sel-info{background:var(--card);border:3px solid var(--line);border-radius:16px;padding:10px 14px;font-weight:800}
+.sel-info small{display:block;font-weight:500;opacity:.8}
+</style>
+<style>
+.sb{display:grid;gap:8px}
+.sr{display:grid;grid-template-columns:minmax(0,7.5em) 1fr auto;gap:10px;align-items:center;font-weight:800}
+.sr .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:18px;border:2px solid var(--line);border-radius:999px;overflow:hidden;background:var(--soft)}
+.bar i{display:block;height:100%;background:var(--blue);transition:width .5s}
+.sr.me .bar i{background:var(--red)}
+.sc{font-family:"Dela Gothic One",sans-serif;font-size:20px;min-width:2.6em;text-align:right;display:flex;gap:4px;align-items:center;justify-content:flex-end}
+.sh{width:18px;height:18px;flex:none}
+.act{padding:12px 0 calc(84px + env(safe-area-inset-bottom));display:grid;gap:10px}
+.act>.pri{position:fixed;z-index:10;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));width:min(1000px,calc(100% - 28px));margin-left:calc(min(1000px,calc(100% - 28px))/-2);box-shadow:0 4px 0 var(--line),0 8px 24px #0004}
+.log{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.log li{background:var(--soft);border-radius:10px;padding:6px 10px;font-weight:800}
+.log li.clash{color:var(--red)}.log li.zero{background:var(--red);color:#fff}.log li.guard{background:var(--teal);color:#fff}
+.win{text-align:center}.win .disp{font-size:clamp(36px,10vw,56px);margin:6px 0}
+</style>
+
+<style>
+.cd.k-lo .ix.br,.cd.k-hi .ix.br{display:none}
+.k-sk{--sc:#7a4dff;background:linear-gradient(160deg,#fff,#efe8ff)}.k-zero{--sc:#e5281b;background:linear-gradient(160deg,#fff,#ffe6e2)}.k-barrier{--sc:#0d8f80;background:linear-gradient(160deg,#fff,#dcf7f2)}.k-vac{--sc:#6a3cf0;background:linear-gradient(160deg,#fff,#ece6ff)}.k-rob{--sc:#e06a00;background:linear-gradient(160deg,#fff,#ffeedd)}
+.k-jack{--sc:#8a5a00;background:linear-gradient(150deg,#fff6c4,#ffcf3a 60%,#f0a800);border-color:#b8860b}.k-roul{--sc:#0f6b3a;background:linear-gradient(160deg,#fff,#dff5e6)}
+.cd .ico{width:46cqw;height:46cqw}
+.cd .sub{font-size:12cqw;font-weight:800;opacity:.7;line-height:1}
+.cd .ttl.s{font-size:13cqw}
+.seat .sk{font-size:10px;font-weight:800;background:var(--card);border:1.5px solid var(--line);border-radius:6px;padding:0 4px;white-space:nowrap}
+.seat.zz .av{filter:grayscale(1);opacity:.6}
+.seat .bub.zz{background:#6b6b8a;color:#fff}
+.hand{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 8px}
+.hand button{flex:none;display:grid;grid-template-columns:auto auto;gap:0 6px;align-items:center;text-align:left;min-width:104px;padding:6px 10px;border-radius:12px;box-shadow:0 3px 0 var(--line);font-size:14px}
+.hand button small{grid-column:2;font-size:11px;font-weight:500;opacity:.8}
+.hand button .si{grid-row:span 2;width:28px;height:28px}
+.hand button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.hand button.pas{opacity:.85;cursor:default;box-shadow:none;border-style:dashed}
+.mysk{display:grid;gap:6px;margin:0 0 14px;padding:0;list-style:none}
+.mysk li{display:grid;grid-template-columns:34px 1fr auto;gap:8px;align-items:center;background:var(--card);border:2px solid var(--line);border-radius:12px;padding:6px 8px;font-size:13px;line-height:1.35}
+.mysk li.none{opacity:.45}
+.mysk .si{width:30px;height:30px}
+.mysk .ct{font:400 18px "Dela Gothic One",sans-serif}
+#ov{position:fixed;inset:0;z-index:50;display:none;place-items:center;background:radial-gradient(circle at 50% 40%,#2a1d5e,#0d0b22);color:#fff;overflow:hidden;cursor:pointer}
+#ov.on{display:grid}
+.vac{position:relative;width:min(92vw,560px);aspect-ratio:1}
+.vac .msg{position:absolute;left:0;right:0;top:4%;text-align:center;font:400 clamp(22px,6vw,34px)/1.2 "Dela Gothic One",sans-serif;text-wrap:balance}
+.vac .msg small{display:block;font:800 15px "M PLUS Rounded 1c",sans-serif;opacity:.8;margin-top:6px}
+.vac svg.mach{position:absolute;right:2%;bottom:6%;width:62%;animation:shake .12s linear infinite alternate}
+@keyframes shake{to{transform:translate(1px,-1px) rotate(.4deg)}}
+.fly{position:absolute;width:30px;height:42px;border-radius:4px;background:#fff;border:1.5px solid #1b1b3a;color:#1b1b3a;display:grid;place-items:center;font:400 15px "Dela Gothic One",sans-serif;offset-rotate:auto}
+.gust{position:absolute;height:3px;border-radius:3px;background:linear-gradient(90deg,transparent,#ffffffaa);animation:gust .5s linear infinite}
+@keyframes gust{from{transform:translateX(-60px);opacity:0}50%{opacity:1}to{transform:translateX(120px);opacity:0}}
+.bigamt{position:absolute;left:8%;bottom:16%;font:400 clamp(48px,16vw,90px) "Dela Gothic One",sans-serif;color:#ffd23f;opacity:0;animation:pop2 .4s 1.8s forwards;text-shadow:0 4px 0 #0008}
+@keyframes pop2{from{opacity:0;transform:scale(.4)}to{opacity:1;transform:none}}
+.rlw{position:fixed;inset:0;z-index:40;background:radial-gradient(circle at 50% 35%,#16794a,#063b24 70%);color:#fff;overflow-y:auto;padding:16px max(4vw,14px) calc(20px + env(safe-area-inset-bottom))}
+.rlw h2{font:400 clamp(28px,8vw,44px)/1.1 "Dela Gothic One",sans-serif;margin:6px 0 4px;text-align:center;color:#ffd23f;text-shadow:0 3px 0 #0006}
+.rlw .lead{text-align:center;margin:0 0 8px;font-weight:800}
+.wheelbox{position:relative;width:min(80vw,46vh,420px);aspect-ratio:1;margin:8px auto 14px}
+.wheel{width:100%;height:100%;border-radius:50%;box-shadow:0 0 0 8px #8a5a2b,0 0 0 12px #e0b25a,0 14px 30px #0008}
+.wheel.idle{animation:spin 14s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.wheel.go{transition:transform 4.2s cubic-bezier(.12,.72,.12,1)}
+.ptr{position:absolute;left:50%;top:-14px;transform:translateX(-50%);width:0;height:0;border:16px solid transparent;border-top:28px solid #ffd23f;filter:drop-shadow(0 3px 0 #0007);z-index:2}
+.nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;max-width:460px;margin:0 auto 12px}
+.nums button{font:400 24px "Dela Gothic One",sans-serif;min-height:52px;padding:0}
+.nums button.r{background:#c8102e;color:#fff}.nums button.b{background:#1b1b3a;color:#fff}
+.nums button[aria-pressed=true]{outline:4px solid #ffd23f;outline-offset:2px;transform:translateY(-2px)}
+.amt{max-width:460px;margin:0 auto;display:grid;gap:8px}
+.amt input[type=range]{min-height:0;padding:0;border:0;background:none;accent-color:#ffd23f}
+.amt .v{font:400 32px "Dela Gothic One",sans-serif;text-align:center;color:#ffd23f}
+.rlw .btns{max-width:460px;margin:12px auto 0;display:grid;gap:10px}
+.rlw .gold{background:#ffd23f;color:#1b1b3a}
+.bets{max-width:460px;margin:12px auto 0;display:grid;gap:6px;padding:0;list-style:none}
+.bets li{display:flex;justify-content:space-between;gap:8px;background:#ffffff1a;border-radius:10px;padding:6px 12px;font-weight:800}
+.bets li.hit{background:#ffd23f;color:#1b1b3a}
+.res{text-align:center;font:400 clamp(30px,9vw,48px) "Dela Gothic One",sans-serif;color:#ffd23f;opacity:0;transition:opacity .4s}
+.res.on{opacity:1}
+</style>
+<style>
+/* テーブルの上：画面全体をフェルトに */
+body.felt-on{--ink:#fff;--card:#fffdf5;background:radial-gradient(ellipse at 50% 30%,#3159de 0%,#1d3aa8 55%,#132a7e 100%);color:#fff}
+body.felt-on .tb{width:calc(100% + 2*max(4vw,20px) - 28px);margin-left:calc(14px - max(4vw,20px));margin-right:calc(14px - max(4vw,20px))}
+@media(min-width:600px){body.felt-on .tb{width:100%;margin-left:0;margin-right:0}}
+body.felt-on .seat .sk{color:#1b1b3a}
+.act>.pri:disabled{opacity:1;background:#9a9db0;color:#eef}
+body.felt-on .act>.pri{bottom:calc(22px + env(safe-area-inset-bottom))}
+body.felt-on::before{content:"";position:fixed;inset:0;border:clamp(8px,2vw,14px) solid #8a5a2b;box-shadow:inset 0 0 0 3px #b07a3f,inset 0 0 40px #0008;pointer-events:none;z-index:30}
+body.felt-on .wrap{padding-left:max(4vw,20px);padding-right:max(4vw,20px)}
+body.felt-on .logo{color:#ffd23f;text-shadow:0 3px 0 #0b1a55}
+body.felt-on .pill{background:#0b1a55aa;color:#fff;border-color:#ffffff66}
+body.felt-on .felt{inset:7% 5%;background:radial-gradient(ellipse,#ffffff12,transparent 70%);border:2px dashed #ffffff45;box-shadow:none}
+body.felt-on .turnlbl{color:#ffffffb0}
+body.felt-on .seat .nmx{color:#1b1b3a;border-color:#1b1b3a}
+body.felt-on .seat .pt{background:#0b1a55;color:#fff}
+body.felt-on .av{border-color:#1b1b3a;box-shadow:0 3px 0 #0b1a55}
+body.felt-on .panel,body.felt-on .sel-info,body.felt-on .mysk li,body.felt-on .lst li{background:#0b1a5599;border:2px solid #ffffff40;color:#fff;box-shadow:none}
+body.felt-on .lst li[data-on=true]{outline:3px solid #ffd23f}
+body.felt-on .log li{background:#ffffff18}
+body.felt-on .log li.clash{color:#ffb3ad}
+body.felt-on .side h3{color:#ffd23f}
+body.felt-on .pri{background:#ffd23f;color:#1b1b3a;border-color:#1b1b3a}
+body.felt-on button{border-color:#1b1b3a;box-shadow:0 4px 0 #0b1a55}
+body.felt-on .seg button{color:#1b1b3a}
+body.felt-on .seg button[aria-pressed=true]{background:#ffd23f;color:#1b1b3a}
+body.felt-on .note,body.felt-on .err{color:#fff}
+body.felt-on .bar{border-color:#fff}
+.side{min-width:0}
+@media(max-width:759px){.side{padding:4px 0 0}}
+.handrow{display:flex;gap:10px;overflow-x:auto;padding:12px 4px 10px;justify-content:center;flex-wrap:wrap}
+.hc{position:relative;flex:none;width:76px;aspect-ratio:5/7;min-height:0;padding:6px 4px;border-radius:9px;border:1.5px solid #c9c2ad;background:linear-gradient(160deg,#fff,#f3eee0);color:#1b1b3a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;box-shadow:0 4px 0 #0b1a55,0 6px 12px #0006;transition:transform .15s;font-size:12px;line-height:1.15}
+.hc .si{width:34px;height:34px}
+.hc b{font-size:14px}
+.hc .cnt{position:absolute;top:-8px;right:-8px;background:#ffd23f;color:#1b1b3a;border:2px solid #1b1b3a;border-radius:999px;font:400 13px "Dela Gothic One",sans-serif;padding:1px 6px}
+.hc[aria-pressed=true]{transform:translateY(-12px) rotate(-3deg);box-shadow:0 0 0 4px #ffd23f,0 10px 0 #0b1a55}
+.hc.pas{opacity:.75;cursor:default}
+.handlbl{text-align:center;font-weight:800;margin:6px 0 0;color:#ffd23f}
+.handlbl small{display:block;font-weight:500;color:#fff;opacity:.8}
+</style>
+<style>
+html{overflow-x:clip}
+.dr{position:fixed;top:0;right:0;bottom:0;width:min(86vw,350px);z-index:35;transform:translateX(100%);transition:transform .28s cubic-bezier(.2,.8,.3,1);background:radial-gradient(ellipse at 30% 20%,#2b4fd0,#142a80);border-left:clamp(8px,2vw,12px) solid #8a5a2b;box-shadow:inset 3px 0 0 #b07a3f;color:#fff}
+.dr.open{transform:none;box-shadow:inset 3px 0 0 #b07a3f,-12px 0 30px #0007}
+.dr .in{height:100%;overflow-y:auto;padding:18px 16px calc(24px + env(safe-area-inset-bottom)) 14px}
+.drtab{position:absolute;left:calc(-1 * clamp(8px,2vw,12px) - 34px);top:104px;width:34px;min-height:0;padding:12px 0;font-size:14px;writing-mode:vertical-rl;letter-spacing:.1em;border-radius:12px 0 0 12px;border:2.5px solid #1b1b3a;border-right:0;background:#ffd23f;color:#1b1b3a;box-shadow:-3px 3px 0 #0b1a55;font-weight:800}
+.drtab:active{transform:none}
+.dr h3{font:400 18px "Dela Gothic One",sans-serif;color:#ffd23f;margin:16px 0 8px}
+.dr h3:first-child{margin-top:0}
+.drhead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.drhead p{margin:0;font-size:13px;opacity:.85}
+.drx{min-height:40px;width:40px;padding:0;border-radius:50%;background:#fffdf5;color:#1b1b3a;border:2px solid #1b1b3a;box-shadow:0 3px 0 #0b1a55}
+.cat{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.cat li{position:relative;display:grid;grid-template-columns:56px 1fr;gap:10px;align-items:center;background:#0b1a5580;border:2px solid #ffffff30;border-radius:12px;padding:8px;font-size:13px;line-height:1.4}
+.cat li b{display:block;font-size:15px}
+.cat li.on{border-color:#ffd23f;background:#ffd23f26;box-shadow:0 0 0 3px #ffd23f,0 0 18px #ffd23f80}
+.cat li.on .cd{box-shadow:0 0 0 3px #ffd23f,0 3px 0 #0b1a55}
+.cat .bd{position:absolute;top:-9px;right:8px;background:#ffd23f;color:#1b1b3a;border:2px solid #1b1b3a;border-radius:999px;padding:0 8px;font-size:12px;font-weight:800}
+.cat .cd{width:56px;cursor:default}.cat .cd .no{display:none}
+</style>
+<div class="wrap" id="app">
+  <div class="top"><h1 class="logo">カブリ禁止</h1></div>
+  <p>読み込み中…</p>
+</div>
+
+<div id="ov" role="dialog" aria-live="polite"></div>
+<script src="peerjs.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const ri=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let me=ls.get('kbr_id');if(!me){me='p'+Math.random().toString(36).slice(2,10);ls.set('kbr_id',me)}
+let myName=ls.get('kbr_name')||'';
+let lastStat='',lastDeal='',mode=null,code=null,S=null,members=[],picksMap={},betsMap={},unsubs=[];
+let sel=null,selSkill=null,selTarget=null,betNum=null,betAmt=0,resolving=null,msg='',busy=false,ro=null,drawnKey='',lastSig='',listOpen=false;
+const app=$('#app'),ov=$('#ov');
+const BOTS=['ロボ太','ピコ','メカ子','ボルト','ネジ丸','ギア','チップ'];
+const COLORS=['#ff6b5e','#ffd23f','#3fe0c5','#ff9fd6','#b58cff','#ffa94d','#8fe36f','#7fd3ff'];
+const half=()=>Math.floor(S.target/2);
+
+/* ---------- 絵 ---------- */
+function wheelSVG(cls=''){let p='';for(let i=0;i<10;i++){const a0=(i*36-108)*Math.PI/180,a1=(i*36-72)*Math.PI/180,am=(i*36-90)*Math.PI/180,tx=50+37*Math.cos(am),ty=50+37*Math.sin(am);
+  p+=`<path d="M50 50L${50+48*Math.cos(a0)} ${50+48*Math.sin(a0)}A48 48 0 0 1 ${50+48*Math.cos(a1)} ${50+48*Math.sin(a1)}Z" fill="${i%2?'#1b1b3a':'#c8102e'}" stroke="#e0b25a" stroke-width=".8"/><text x="${tx}" y="${ty}" transform="rotate(${i*36} ${tx} ${ty})" text-anchor="middle" dominant-baseline="central" font-family="Dela Gothic One,sans-serif" font-size="10" fill="#fff"${i===5||i===8?' text-decoration="underline"':''}>${i+1}</text>`}
+  return `<svg class="${cls}" viewBox="0 0 100 100"><circle cx="50" cy="50" r="49.5" fill="#e0b25a"/>${p}<circle cx="50" cy="50" r="15" fill="#e0b25a" stroke="#8a5a2b" stroke-width="2"/><circle cx="50" cy="50" r="5" fill="#8a5a2b"/></svg>`}
+const IC={
+  zero:'<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#e5281b" stroke="#1b1b3a" stroke-width="2.5"/><text x="20" y="28.5" text-anchor="middle" font-family="Dela Gothic One,sans-serif" font-size="22" fill="#fff">0</text></svg>',
+  barrier:'<svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="#14b8a6" stroke="#1b1b3a" stroke-width="1.8"/></svg>',
+  vac:'<svg viewBox="0 0 40 40"><path d="M19 25Q8 25 8 14V10" fill="none" stroke="#1b1b3a" stroke-width="3.5"/><rect x="17" y="18" width="20" height="15" rx="6" fill="#7a4dff" stroke="#1b1b3a" stroke-width="2.2"/><circle cx="22" cy="34" r="3.5" fill="#1b1b3a"/><circle cx="32" cy="34" r="3.5" fill="#1b1b3a"/><path d="M2 5h12l-2.5 6H4.5z" fill="#ffd23f" stroke="#1b1b3a" stroke-width="2"/></svg>',
+  rob:'<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#ff8a1c" stroke="#1b1b3a" stroke-width="2.5"/><text x="20" y="27.5" text-anchor="middle" font-family="Dela Gothic One,sans-serif" font-size="19" fill="#fff">奪</text></svg>',
+  jack:'<svg viewBox="0 0 40 40"><ellipse cx="20" cy="31" rx="14" ry="5" fill="#f0a800" stroke="#1b1b3a" stroke-width="2"/><ellipse cx="20" cy="24.5" rx="14" ry="5" fill="#ffcf3a" stroke="#1b1b3a" stroke-width="2"/><ellipse cx="20" cy="18" rx="14" ry="5" fill="#ffe07a" stroke="#1b1b3a" stroke-width="2"/><text x="20" y="21" text-anchor="middle" font-size="8" font-weight="800" fill="#8a5a00">¥</text></svg>'
+};
+const SHIELD=IC.barrier.replace('<svg','<svg class="sh"');
+const SK={
+  zero:{n:'ゼロ',sh:'0',d:'選ぶときに使う。指名した相手の合計点を0にする',tgt:true},
+  vac:{n:'掃除機',sh:'掃',d:'選ぶときに使う。相手から1〜'+'%H点をランダムで吸い取る',tgt:true},
+  rob:{n:'強奪',sh:'奪',d:'選ぶときにセット。自分を入れて2人でかぶったら無理やり奪い取る'},
+  barrier:{n:'バリア',sh:'B',d:'持っているだけで、ゼロと掃除機を自動で1回防ぐ'}
+};
+const skd=k=>SK[k].d.replace('%H',S?half():'目標の半分');
+const SUIT={num:'♠︎',lo:'♦︎',hi:'♥︎',zero:'★',barrier:'★',vac:'★',rob:'★',jack:'¥',roul:'◉'};
+
+
+/* ---------- ルール ---------- */
+const allP=()=>S?S.players.concat(S.bots||[]):[];
+const nm=id=>(allP().find(p=>p.id===id)||members.find(p=>p.id===id)||{}).name||'？';
+const nmY=id=>id===me?'あなた':id==='__x'?'だれか':nm(id);
+const pcol=id=>COLORS[Math.max(0,S.players.findIndex(p=>p.id===id))%8];
+const val=(c,p)=>c.k==='num'?c.v:c.k==='one'?(p===c.who?c.a:c.b):c.k==='jack'?half():0;
+const kk=c=>c.k==='one'?(c.a<c.b?'lo':'hi'):c.k==='sk'?c.s:c.k;
+const isOff=(id,s=S)=>s.frozen&&s.frozen[id]===s.turn;
+function label(c){return c.k==='num'?c.v+'のカード':c.k==='one'?(c.a<c.b?'ひとりだけ低いカード':'ひとりだけ高いカード'):c.k==='sk'?'スキル「'+SK[c.s].n+'」':c.k==='jack'?'一攫千金':'ルーレット'}
+function deal(s){
+  const n=s.players.length+1,cards=[];let j=0,r=0;
+  const pool=['zero','barrier','barrier','vac','vac','rob','rob'];
+  for(let i=0;i<n;i++){
+    const x=Math.random(),who=s.players[ri(0,s.players.length-1)].id,id='c'+s.game+'_'+s.turn+'_'+i;
+    if(x<.16)cards.push({id,k:'sk',s:pool[ri(0,pool.length-1)]});
+    else if(x<.22&&!j){j=1;cards.push({id,k:'jack'})}
+    else if(x<.29&&!r){r=1;cards.push({id,k:'roul'})}
+    else if(x<.41)cards.push({id,k:'one',who,a:ri(8,10),b:ri(1,2)});
+    else cards.push({id,k:'num',v:ri(1,10)});
+  }
+  s.cards=cards;
+}
+const cur=id=>{const p=picksMap[id];return p&&S&&p.game===S.game&&p.turn===S.turn?p:null};
+const curBet=id=>{const p=betsMap[id];return p&&S&&p.game===S.game&&p.turn===S.turn?p:null};
+function botPick(s,p){
+  const others=s.players.filter(q=>q.id!==p.id),h=s.hands[p.id],H=Math.floor(s.target/2);
+  const sc=c=>c.k==='num'?c.v:c.k==='one'?(p.id===c.who?c.a:c.b):c.k==='sk'?4:c.k==='jack'?H*.45:2.5;
+  const sorted=[...s.cards].sort((a,b)=>sc(b)-sc(a));
+  const c=Math.random()<.5?sorted[0]:Math.random()<.6?(sorted[1]||sorted[0]):s.cards[ri(0,s.cards.length-1)];
+  const rich=others.reduce((a,b)=>s.scores[b.id]>s.scores[a.id]?b:a);
+  let skill=null,target=null;
+  if(h.vac>0&&s.scores[rich.id]>3&&Math.random()<.6){skill='vac';target=rich.id}
+  else if(h.zero>0&&s.scores[rich.id]>=s.target*.4&&Math.random()<.7){skill='zero';target=rich.id}
+  else if(h.rob>0&&Math.random()<.4)skill='rob';
+  return{card:c.id,skill,target};
+}
+function give(s,c,id,lines){
+  if(c.k==='sk'){s.hands[id][c.s]++;lines.push({t:'',x:nm(id)+' がスキル「'+SK[c.s].n+'」をゲット'});return}
+  const v=c.k==='num'?c.v:c.k==='one'?(id===c.who?c.a:c.b):Math.floor(s.target/2);
+  s.scores[id]+=v;lines.push({t:c.k==='jack'?'guard':'',x:(c.k==='jack'?'一攫千金！ ':'')+nm(id)+' ＋'+v+'（'+label(c)+'）'});
+}
+function resolve(st){
+  const s=JSON.parse(JSON.stringify(st)),picks={},lines=[],anims=[],H=Math.floor(s.target/2),before={...st.scores};
+  s.players.forEach(p=>{
+    if(isOff(p.id,s)){lines.push({t:'',x:p.name+' はおやすみ'});return}
+    if(p.bot)picks[p.id]=botPick(s,p);else{const k=cur(p.id);if(k)picks[p.id]={card:k.card,skill:k.skill||null,target:k.target||null}}
+  });
+  Object.entries(picks).forEach(([id,pk])=>{
+    if(pk.skill&&!(SK[pk.skill]&&pk.skill!=='barrier'&&s.hands[id][pk.skill]>0))pk.skill=null;
+    if(pk.skill&&SK[pk.skill].tgt&&(!pk.target||!(pk.target in s.scores)||pk.target===id))pk.skill=null;
+  });
+  for(const kind of['vac','zero'])Object.entries(picks).forEach(([id,pk])=>{
+    if(pk.skill!==kind)return;s.hands[id][kind]--;const t=pk.target;
+    if(s.hands[t].barrier>0){s.hands[t].barrier--;lines.push({t:'guard',x:nm(id)+'の'+SK[kind].n+'を '+nm(t)+' がバリアで防いだ！'});if(kind==='vac')anims.push({k:'vac',from:id,to:t,amt:0,guard:true});return}
+    if(kind==='vac'){const amt=Math.min(s.scores[t],ri(1,Math.max(1,H)));s.scores[t]-=amt;s.scores[id]+=amt;anims.push({k:'vac',from:id,to:t,amt});lines.push({t:amt?'zero':'',x:nm(id)+'の掃除機！ '+(amt?nm(t)+'から'+amt+'点 吸い取った':nm(t)+'は0点で何も吸えなかった')})}
+    else{const lost=s.scores[t];s.scores[t]=0;lines.push({t:'zero',x:nm(id)+'のゼロ！ '+nm(t)+'は'+lost+'→0点'})}
+  });
+  let rl=null;
+  s.cards.forEach(c=>{
+    const who=Object.keys(picks).filter(id=>picks[id].card===c.id);if(!who.length)return;
+    if(c.k==='roul'){if(who.length===2){rl=who;lines.push({t:'guard',x:who.map(nm).join('と')+'がルーレットを引いた！ ルーレットタイム'})}else lines.push({t:'',x:'ルーレットは'+who.length+'人だったので何も起きない'});return}
+    let win=null;
+    if(who.length===1)win=who[0];
+    else if(who.length===2){const r=who.filter(id=>picks[id].skill==='rob');
+      if(r.length===1){win=r[0];s.hands[win].rob--;lines.push({t:'guard',x:nm(win)+'の強奪！ '+nm(who.find(i=>i!==win))+'から'+label(c)+'を奪い取った'})}
+      else if(r.length===2){r.forEach(id=>s.hands[id].rob--);lines.push({t:'clash',x:'強奪どうしがぶつかった！ どちらも失敗'})}}
+    if(win)give(s,c,win,lines);
+    else if(c.k==='jack'){who.forEach(id=>{s.scores[id]=0;s.frozen[id]=s.turn+1});lines.push({t:'zero',x:who.map(nm).join('・')+' が一攫千金でかぶった！ 全員0点、次のターンおやすみ'})}
+    else lines.push({t:'clash',x:who.map(nm).join('・')+' がかぶり！ '+label(c)+'は捨て札'});
+  });
+  if(!lines.length)lines.push({t:'',x:'だれも取れなかった'});
+  s.result={turn:s.turn,picks,lines,anims,rlBy:rl,rl:null,before};
+  if(rl){s.status='bet';return s}
+  return finish(s);
+}
+function spin(st){
+  const s=JSON.parse(JSON.stringify(st)),n=ri(1,10),bets={},delta={};
+  s.players.forEach(p=>{
+    let b;if(p.bot)b={num:ri(1,10),amt:s.scores[p.id]>0?ri(0,Math.ceil(s.scores[p.id]/2)):0};
+    else{const x=curBet(p.id);b=x?{num:x.num|0,amt:x.amt|0}:{num:0,amt:0}}
+    b.amt=Math.max(0,Math.min(b.amt,s.scores[p.id]));bets[p.id]=b;
+    const d=b.amt?(b.num===n?b.amt*4:-b.amt):0;delta[p.id]=d;s.scores[p.id]+=d;
+  });
+  s.result.rl={n,bets,delta};
+  s.result.lines.push({t:'guard',x:'ルーレットの結果は '+n+'！'});
+  s.players.forEach(p=>{const d=delta[p.id];if(d)s.result.lines.push({t:d>0?'guard':'clash',x:p.name+(d>0?' 当たり！ ＋'+d:' はずれ '+d)})});
+  return finish(s);
+}
+function finish(s){
+  s.players.forEach(p=>{if(s.scores[p.id]<0)s.scores[p.id]=0});
+  const mx=Math.max(...s.players.map(p=>s.scores[p.id]));
+  if(mx>=s.target){s.status='end';s.winners=s.players.filter(p=>s.scores[p.id]===mx).map(p=>p.id)}else s.status='reveal';
+  return s;
+}
+
+/* ---------- 同期（P2P：ホストの端末が中継） ---------- */
+const PEER_OPTS=window.__PEER_OPTS||{debug:0};
+const PFX='kaburi-game-v1-';
+let peer=null,hostConn=null,conns={},role=null,lost=false;
+function netMsg(e){const t=e&&e.type;return t==='browser-incompatible'?'このブラウザは対戦に対応していません。SafariかChromeの新しいものを使ってください':'接続サーバーにつながりませんでした。通信環境を確認して、もう一度試してください'}
+function newPeer(id){return new Promise((res,rej)=>{let p;try{p=id?new Peer(id,PEER_OPTS):new Peer(PEER_OPTS)}catch(e){rej(e);return}
+  const t=setTimeout(()=>{try{p.destroy()}catch(e){}rej({type:'network'})},15000);
+  const h=e=>{clearTimeout(t);p.off('error',h);try{p.destroy()}catch(x){}rej(e)};
+  p.on('open',()=>{clearTimeout(t);p.off('error',h);res(p)});p.on('error',h)})}
+function commit(st){
+  if(mode==='online'&&role!=='host')return;
+  const pv=S&&S.game+':'+S.turn+S.status;S=st;if(pv!==S.game+':'+S.turn+S.status)resetSel();
+  if(role==='host')broadcast();
+  render();hostCheck();
+}
+function hostCheck(force){
+  if(!S||S.host!==me||(mode==='online'&&role!=='host'))return;
+  const key=S.game+':'+S.turn+':'+S.status;if(resolving===key)return;
+  const humans=S.players.filter(p=>!p.bot);
+  if(S.status==='pick'){if(!force&&!humans.filter(p=>!isOff(p.id)).every(p=>cur(p.id)))return;resolving=key;commit(resolve(S))}
+  else if(S.status==='bet'){if(!force&&!humans.every(p=>curBet(p.id)))return;resolving=key;commit(spin(S))}
+}
+function newRoom(){return{status:'lobby',host:me,target:30,turn:0,game:0,bots:[],players:[],scores:{},hands:{},frozen:{},cards:[],result:null,winners:null}}
+function resetSel(){sel=null;selSkill=null;selTarget=null;betNum=null;betAmt=0}
+function genCode(){const a='ACDEFGHJKLMNPQRTUVWXY34679';let c='';for(let i=0;i<4;i++)c+=a[ri(0,a.length-1)];return c}
+const pub=map=>{const o={};for(const k in map){const x=map[k];o[k]={id:x.id,game:x.game,turn:x.turn}}return o};
+function saveHost(){if(role==='host'&&S)ls.set('kbr_host',JSON.stringify({code,S,members,at:Date.now()}))}
+function broadcast(){
+  if(role!=='host')return;
+  const m={t:'state',S,members,picks:pub(picksMap),bets:pub(betsMap)};
+  Object.values(conns).forEach(c=>{try{if(c.open)c.send(m)}catch(e){}});
+  saveHost();
+}
+function hostSetup(){
+  peer.on('connection',c=>{
+    c.on('data',m=>onHostMsg(c,m));
+    c.on('close',()=>{const id=c._kid;if(id&&conns[id]===c){delete conns[id];if(S&&S.status==='lobby')members=members.filter(x=>x.id!==id);broadcast();render()}});
+  });
+  peer.on('disconnected',()=>{setTimeout(()=>{try{if(peer&&peer.disconnected&&!peer.destroyed)peer.reconnect()}catch(e){}},1500)});
+  peer.on('error',()=>{});
+}
+function onHostMsg(c,m){
+  if(!m||typeof m!=='object'||!S)return;
+  if(m.t==='join'){
+    const id=String(m.id||'').slice(0,40),name=String(m.name||'').trim().slice(0,10)||'ゲスト';if(!id||id===me)return;
+    const known=S.players.some(p=>p.id===id)||members.some(x=>x.id===id);
+    if(S.status!=='lobby'&&!S.players.some(p=>p.id===id)){c.send({t:'reject',msg:'この部屋のゲームはもう始まっています'});setTimeout(()=>c.close(),800);return}
+    if(!known&&members.length+S.bots.length>=8){c.send({t:'reject',msg:'この部屋は満員です（8人まで）'});setTimeout(()=>c.close(),800);return}
+    c._kid=id;if(conns[id]&&conns[id]!==c){try{conns[id].close()}catch(e){}}conns[id]=c;
+    const ex=members.find(x=>x.id===id);if(ex)ex.name=name;else if(S.status==='lobby')members.push({id,name,at:Date.now()});
+    broadcast();render();return;
+  }
+  const id=c._kid;if(!id||conns[id]!==c)return;
+  const pk=m.pk||{};
+  if(m.t==='pick'&&S.status==='pick'&&+pk.game===S.game&&+pk.turn===S.turn){picksMap[id]={id,game:S.game,turn:S.turn,card:String(pk.card),skill:pk.skill?String(pk.skill):null,target:pk.target?String(pk.target):null};broadcast();render();hostCheck()}
+  else if(m.t==='bet'&&S.status==='bet'&&+pk.game===S.game&&+pk.turn===S.turn){betsMap[id]={id,game:S.game,turn:S.turn,num:(+pk.num|0),amt:(+pk.amt|0)};broadcast();render();hostCheck()}
+  else if(m.t==='leave'){if(S.status==='lobby')members=members.filter(x=>x.id!==id);delete conns[id];broadcast();render()}
+}
+async function create(){
+  if(!saveName())return;if(!window.Peer){msg='通信の準備ができていません。ページを読み込み直してください';render();return}
+  busy=true;render();
+  for(let i=0;i<6&&!peer;i++){code=genCode();try{peer=await newPeer(PFX+code)}catch(e){peer=null;if(e.type!=='unavailable-id'){msg=netMsg(e);busy=false;render();return}}}
+  if(!peer){msg='部屋を作れませんでした。もう一度試してください';busy=false;render();return}
+  role='host';mode='online';S=newRoom();members=[{id:me,name:myName,at:Date.now()}];picksMap={};betsMap={};conns={};
+  hostSetup();busy=false;msg='';saveHost();location.hash=code;render();
+}
+async function resumeHost(){
+  let sv;try{sv=JSON.parse(ls.get('kbr_host')||'null')}catch(e){}
+  if(!sv||!sv.S){msg='再開できる部屋がありません';render();return}
+  busy=true;msg='部屋を開き直しています…';render();
+  for(let i=0;i<8&&!peer;i++){try{peer=await newPeer(PFX+sv.code)}catch(e){peer=null;if(e.type!=='unavailable-id'){msg=netMsg(e);busy=false;render();return}await wait(2500)}}
+  if(!peer){msg='前の部屋を開き直せませんでした。少し待ってからもう一度試してください';busy=false;render();return}
+  code=sv.code;S=sv.S;members=sv.members||[];role='host';mode='online';picksMap={};betsMap={};conns={};resolving=null;
+  if(S.status==='lobby')members=members.filter(x=>x.id===me);
+  hostSetup();busy=false;msg='';location.hash=code;render();
+}
+async function join(rejoin){
+  if(!rejoin&&!saveName())return;if(!window.Peer){msg='通信の準備ができていません。ページを読み込み直してください';render();return}
+  const c=rejoin?code:(($('#jc')||{}).value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(!c||c.length!==4){msg='招待コードは4文字です';render();return}
+  busy=true;msg=rejoin?'つなぎ直しています…':'';render();
+  try{if(!peer||peer.destroyed||peer.disconnected){try{peer&&peer.destroy()}catch(e){}peer=await newPeer()}}catch(e){peer=null;msg=netMsg(e);busy=false;render();return}
+  code=c;role='guest';
+  const conn=peer.connect(PFX+c,{reliable:true});let ok=false;
+  const fail=t=>{if(ok)return;ok=true;clearTimeout(tm);try{conn.close()}catch(e){}msg=t;busy=false;if(!rejoin){role=null;mode=null}render()};
+  const tm=setTimeout(()=>fail('部屋につながりませんでした。招待コードとホストの画面を確認してください'),15000);
+  peer.on('error',e=>{if(e.type==='peer-unavailable')fail(rejoin?'ホストが見つかりません。ホストが画面を開いているか確認してください':'その招待コードの部屋はありません')});
+  conn.on('open',()=>{if(ok)return;ok=true;clearTimeout(tm);hostConn=conn;lost=false;mode='online';busy=false;msg='';conn.send({t:'join',id:me,name:myName});location.hash=c;render()});
+  conn.on('data',m=>onGuestMsg(m));
+  conn.on('close',()=>{if(hostConn===conn){hostConn=null;if(mode==='online'){lost=true;render()}}});
+}
+function onGuestMsg(m){
+  if(!m||typeof m!=='object')return;
+  if(m.t==='reject'){const t=m.msg;leave(true);msg=t;render();return}
+  if(m.t==='state'&&m.S){
+    const prev=S&&S.game+':'+S.turn+S.status,myP=picksMap[me],myB=betsMap[me];
+    S=m.S;members=m.members||[];picksMap=m.picks||{};betsMap=m.bets||{};
+    if(myP&&picksMap[me]&&picksMap[me].game===myP.game&&picksMap[me].turn===myP.turn)picksMap[me]=myP;
+    if(myB&&betsMap[me]&&betsMap[me].game===myB.game&&betsMap[me].turn===myB.turn)betsMap[me]=myB;
+    if(prev!==S.game+':'+S.turn+S.status)resetSel();
+    lost=false;render();
+  }
+}
+function send(m){if(hostConn&&hostConn.open){try{hostConn.send(m);return true}catch(e){}}lost=true;render();return false}
+function practice(){
+  if(!saveName())return;
+  mode='local';role=null;code='練習';S=newRoom();S.bots=[{id:'b0',name:BOTS[0],bot:true},{id:'b1',name:BOTS[1],bot:true}];
+  members=[{id:me,name:myName,at:0}];picksMap={};betsMap={};render();
+}
+function leave(quiet){
+  if(role==='guest'&&hostConn){try{hostConn.send({t:'leave'})}catch(e){}}
+  setTimeout(()=>{try{hostConn&&hostConn.close()}catch(e){}hostConn=null;if(role!=='host'){}},100);
+  if(role==='host'){Object.values(conns).forEach(c=>{try{c.send({t:'reject',msg:'ホストが部屋を閉じました'})}catch(e){}});ls.set('kbr_host','');setTimeout(()=>{try{peer&&peer.destroy()}catch(e){}peer=null},400)}
+  conns={};role=null;mode=null;S=null;code=null;members=[];picksMap={};betsMap={};lost=false;resetSel();
+  try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+  if(!quiet)msg='';render();
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible')return;
+  if(role==='host'&&peer&&peer.disconnected&&!peer.destroyed){try{peer.reconnect()}catch(e){}}
+  if(role==='guest'&&(!hostConn||!hostConn.open)){lost=true;render()}
+});
+function saveName(){const v=($('#nm')?.value||'').trim().slice(0,10);if(!v){msg='名前を入れてください';render();return false}myName=v;ls.set('kbr_name',v);msg='';return true}
+
+/* ---------- ホスト操作 ---------- */
+function upd(f){const s=JSON.parse(JSON.stringify(S));f(s);commit(s)}
+function start(){
+  const ps=members.map(m=>({id:m.id,name:m.name})).concat(S.bots);
+  if(ps.length<2){msg='2人以上で始められます';render();return}
+  msg='';upd(s=>{s.players=ps;s.game++;s.turn=1;s.scores={};s.hands={};s.frozen={};ps.forEach(p=>{s.scores[p.id]=0;s.hands[p.id]={zero:0,barrier:0,vac:0,rob:0}});s.result=null;s.winners=null;s.status='pick';deal(s)});
+}
+function next(){upd(s=>{s.turn++;s.status='pick';s.result=null;deal(s)})}
+
+/* ---------- 演出 ---------- */
+const played=new Set(),oq=[];let ovBusy=false;
+function queueOv(key,fn){if(played.has(key))return;played.add(key);oq.push(fn);runQ()}
+async function runQ(){if(ovBusy)return;ovBusy=true;while(oq.length){try{await oq.shift()()}catch(e){}}ovBusy=false;ov.className='';ov.innerHTML='';render()}
+function tapOrWait(ms){return new Promise(r=>{let done=false;const f=()=>{if(done)return;done=true;ov.removeEventListener('click',f);r()};ov.addEventListener('click',f);setTimeout(f,ms)})}
+async function vacAnim(a){
+  ov.innerHTML=`<div class="vac" id="vb"><div class="msg">${esc(nmY(a.from))}の掃除機！<small>${a.guard?esc(nmY(a.to))+'のバリアにはね返された':a.amt?esc(nmY(a.to))+'から'+a.amt+'点 吸い取った':esc(nmY(a.to))+'は0点。何も吸えなかった'}</small></div>
+  <svg class="mach" viewBox="0 0 200 150"><path d="M100 96 Q50 100 46 60 L40 36" fill="none" stroke="#1b1b3a" stroke-width="13" stroke-linecap="round"/><path d="M100 96 Q50 100 46 60 L40 36" fill="none" stroke="#9b7dff" stroke-width="7" stroke-linecap="round" stroke-dasharray="4 6"/>
+  <rect x="88" y="62" width="104" height="66" rx="26" fill="#7a4dff" stroke="#1b1b3a" stroke-width="5"/><rect x="104" y="74" width="46" height="22" rx="10" fill="#c9b8ff" stroke="#1b1b3a" stroke-width="3"/><circle cx="112" cy="132" r="13" fill="#1b1b3a"/><circle cx="170" cy="132" r="13" fill="#1b1b3a"/><circle cx="170" cy="132" r="5" fill="#ffd23f"/><circle cx="112" cy="132" r="5" fill="#ffd23f"/>
+  <path d="M4 6 L58 6 L50 34 L14 34 Z" fill="#ffd23f" stroke="#1b1b3a" stroke-width="5" stroke-linejoin="round"/></svg>
+  ${a.amt?`<div class="bigamt">−${a.amt}</div>`:''}</div>`;
+  ov.className='on';
+  const box=$('#vb'),B=box.getBoundingClientRect(),m=box.querySelector('.mach').getBoundingClientRect();
+  const nx=m.left-B.left+m.width*31/200,ny=m.top-B.top+m.height*8/150;
+  for(let i=0;i<7;i++){const g=document.createElement('div');g.className='gust';g.style.cssText=`left:${ri(5,45)}%;top:${ri(25,70)}%;width:${ri(40,90)}px;animation-delay:${i*90}ms;transform-origin:left;rotate:${ri(-50,-25)}deg`;box.appendChild(g)}
+  const n=a.guard?6:Math.min(22,6+a.amt*2),reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  for(let i=0;i<n;i++){
+    const f=document.createElement('div');f.className='fly';f.textContent=ri(1,10);box.appendChild(f);
+    const x0=ri(0,B.width*.55),y0=ri(B.height*.3,B.height*.85),mx=(x0+nx)/2+ri(-60,60),my=Math.min(y0,ny)-ri(10,70);
+    if(reduce){f.style.transform=`translate(${nx-15}px,${ny-21}px) scale(.3)`;continue}
+    f.animate([{transform:`translate(${x0}px,${y0}px) rotate(0deg) scale(1)`},{transform:`translate(${mx}px,${my}px) rotate(${ri(200,400)}deg) scale(.75)`,offset:.55},{transform:`translate(${nx-15}px,${ny-21}px) rotate(${ri(600,900)}deg) scale(.08)`,opacity:.2}],{duration:ri(800,1200),delay:i*(1700/n),easing:'ease-in',fill:'both'});
+  }
+  await tapOrWait(3400);
+}
+async function spinAnim(rl){
+  const ids=S.players.map(p=>p.id);
+  ov.innerHTML=`<div class="rlw" style="position:absolute"><h2>ルーレット！</h2><p class="lead">運命の数字は…</p><div class="wheelbox"><div class="ptr"></div><div class="wheel" id="wh">${wheelSVG()}</div></div><div class="res" id="rs">${rl.n} ！</div>
+  <ul class="bets">${ids.map(id=>{const b=rl.bets[id]||{num:0,amt:0};return `<li data-id="${esc(id)}"><span>${esc(nmY(id))}</span><span>${b.amt?b.num+'に '+b.amt+'点':'賭けない'}</span></li>`}).join('')}</ul><p class="lead" style="margin-top:12px;opacity:.7">タップで閉じる</p></div>`;
+  ov.className='on';
+  const w=$('#wh');w.getBoundingClientRect();w.classList.add('go');w.style.transform=`rotate(${360*6-(rl.n-1)*36}deg)`;
+  await wait(4300);
+  $('#rs')?.classList.add('on');
+  ov.querySelectorAll('.bets li').forEach(li=>{const id=li.dataset.id,d=rl.delta[id];if(d>0){li.classList.add('hit');li.lastChild.textContent+=' → ＋'+d}else if(d<0)li.lastChild.textContent+=' → '+d});
+  await tapOrWait(9000);
+}
+function effects(){
+  if(!S||!S.result||!['bet','reveal','end'].includes(S.status))return;
+  const base=S.game+':'+S.result.turn;
+  (S.result.anims||[]).forEach((a,i)=>{if(a.k==='vac')queueOv(base+':vac'+i,()=>vacAnim(a))});
+  if(S.result.rl)queueOv(base+':rl',()=>spinAnim(S.result.rl));
+}
+
+/* ---------- 画面 ---------- */
+function render(){
+  if(lost&&role==='guest'&&mode==='online'){render1();if(!$('#lostb'))app.insertAdjacentHTML('afterbegin',`<div class="panel" id="lostb" style="background:#ff4b3e;color:#fff;border-color:#1b1b3a"><b>ホストとの接続が切れました</b><p class="note" style="color:#fff">ホストがページを開いているか確認して、つなぎ直してください。</p><div class="row2"><button data-a="rejoin">つなぎ直す</button><button data-a="leave">ホームへ</button></div></div>`);return}
+  render1();
+}
+function render1(){
+  const dsc=$('.dr .in')?.scrollTop||0;
+  render0();
+  const d=$('.dr .in');if(d)d.scrollTop=dsc;
+}
+function render0(){
+  document.body.classList.toggle('felt-on',!!(mode&&S&&S.status!=='lobby'));
+  if(!mode)return home();
+  if(!S){app.innerHTML=top()+'<p>部屋を読み込み中…</p>';return}
+  if(S.status==='lobby')return lobby();
+  effects();game();
+  if(['pick','reveal','end'].includes(S.status))app.insertAdjacentHTML('beforeend',drawer());
+}
+function top(extra=''){return `<div class="top"><h1 class="logo">カブリ禁止</h1>${extra}</div>`}
+function home(){
+  const on=!!window.Peer&&!busy,hc=(location.hash.match(/^#([A-Z0-9]{4})$/i)||[])[1]||'';
+  let sv=null;try{sv=JSON.parse(ls.get('kbr_host')||'null')}catch(e){}
+  const canResume=sv&&sv.S&&Date.now()-sv.at<6*3600e3&&sv.S.status!=='lobby';
+  app.innerHTML=top()+`
+  <div class="hero"><p>場のカードから1枚えらぶ。<b>だれともかぶらなければ</b>そのカードがもらえる。</p></div>
+  <div class="panel stack">
+    <label for="nm"><b>あなたの名前</b></label>
+    <input id="nm" maxlength="10" value="${esc(myName)}" placeholder="例：たろう" autocomplete="nickname">
+    ${msg?`<p class="err">${esc(msg)}</p>`:''}
+  </div>
+  <div class="panel stack">
+    <h2>友だちと遊ぶ</h2>
+    <button class="pri" data-a="create" ${on?'':'disabled'}>部屋を作って招待コードを出す</button>
+    <div class="row2"><input id="jc" maxlength="4" value="${esc(hc.toUpperCase())}" placeholder="招待コード（4文字）" autocapitalize="characters" style="text-transform:uppercase"><button data-a="join" ${on?'':'disabled'}>参加する</button></div>
+    ${canResume?`<button data-a="resume" ${on?'':'disabled'}>さっきの部屋（${esc(sv.code)}）をホストとして再開</button>`:''}
+    <p class="note">${window.Peer?'ホストの画面が中継役です。ゲーム中、ホストはこのページを開いたままにしてください。':'通信の準備ができていません。ページを読み込み直してください。'}</p>
+  </div>
+  <div class="panel stack"><h2>ひとりで練習</h2><button data-a="practice" ${busy?'disabled':''}>CPUと練習する</button></div>
+  <div class="panel"><h2>ルール</h2><ul class="rules">
+    <li>毎ターン、場に<b>人数＋1枚</b>の新しいカードが出る。全員が同時に1枚えらぶ。かぶったらだれも取れない。</li>
+    <li><b>数字</b>：1〜10点。<b>ひとりだけ高い</b>：名前の人だけ高い点、ほかの人は低い点。</li>
+    <li><b>スキルカード</b>：取ると自分のスキル一覧に入る。次からカードを選ぶときに1枚使え、カードを取る前に発動する。<br>ゼロ（相手を0点に）・掃除機（相手から最大で目標の半分を吸い取る）・強奪（2人でかぶったら奪い取る）・バリア（ゼロと掃除機を自動で1回防ぐ）。</li>
+    <li><b>一攫千金</b>：目標の半分の点がもらえる。かぶった人は0点になり、次のターンおやすみ。</li>
+    <li><b>ルーレット</b>：ちょうど2人が選ぶとルーレット開始。全員が1〜10の数字に自分の点を賭けられる。当たりは5倍、はずれは賭けた点を失う。</li>
+    <li>だれかが目標の点に届いたら終了。いちばん高い人の勝ち。</li>
+  </ul></div>`;
+}
+function lobby(){
+  const host=S.host===me,local=mode==='local';
+  const list=members.map(m=>`<span class="chip">${esc(m.name)}${m.id===S.host?'（ホスト）':''}${m.id===me?'（あなた）':''}</span>`).join('')
+    +S.bots.map(b=>`<span class="chip">CPU ${esc(b.name)}${host?`<button data-a="rmbot" data-id="${esc(b.id)}" aria-label="外す">×</button>`:''}</span>`).join('');
+  const total=members.length+S.bots.length;
+  app.innerHTML=top(`<button data-a="leave">やめる</button>`)+`
+  ${local?'':`<div class="panel"><p style="margin:0"><b>招待コード</b></p><div class="code">${esc(code)}</div>
+    <div class="row2"><button class="pri" data-a="share">招待リンクを送る</button><button data-a="copy">コードをコピー</button></div>
+    <p class="note">リンクを開くとコードが入った状態になります。${S.host===me?'ホストのあなたが中継役なので、ゲーム中はこのページを開いたままにしてください。':''}</p></div>`}
+  <div class="panel"><h2>参加者 ${total}人</h2><div class="chips">${list}</div>
+    ${host&&total<8?`<button data-a="addbot">CPUを追加</button>`:''}</div>
+  <div class="panel"><h2>目標の点数</h2>
+    ${host?`<div class="seg">${[20,30,50,80].map(v=>`<button data-a="target" data-v="${v}" aria-pressed="${S.target===v}">${v}点</button>`).join('')}</div>`:`<p class="disp" style="font-size:32px;margin:0">${S.target}点</p>`}
+    <p class="note">一攫千金と掃除機の最大は、目標の半分（${Math.floor(S.target/2)}点）。</p>
+  </div>
+  ${msg?`<p class="err">${esc(msg)}</p>`:''}
+  <div class="act">${host?`<button class="pri" data-a="start" ${total<2?'disabled':''}>${total}人でスタート（場に${total+1}枚）</button>`:'<p class="pill" style="justify-self:center">ホストのスタートを待っています…</p>'}</div>`;
+}
+const short=c=>c.k==='num'?String(c.v):c.k==='one'?String(c.who===me?c.a:c.b):c.k==='sk'?SK[c.s].sh:c.k==='jack'?'金':'R';
+function cardHTML(c,st,i){
+  const k=kk(c);let cls='cd k-'+k,mid='';
+  const ix=`<span class="ix">${short(c)}<i>${SUIT[k]}</i></span><span class="ix br">${short(c)}<i>${SUIT[k]}</i></span><span class="no">${i+1}</span>`;
+  if(c.k==='num')mid=`<b class="big">${c.v}</b>`;
+  else if(c.k==='one')mid=`<div class="mid"><span class="ln" style="--pc:${pcol(c.who)}"><em>${esc(nmY(c.who))}</em><b>${c.a}</b></span><span class="ln oth"><em>他</em><b>${c.b}</b></span></div>`;
+  else if(c.k==='sk')mid=`<span class="ttl s">スキル</span>${IC[c.s].replace('<svg','<svg class="ico"')}<span class="ttl">${SK[c.s].n}</span>`;
+  else if(c.k==='jack')mid=`<span class="ttl s">一攫千金</span><b class="big" style="font-size:38cqw">+${half()}</b>`;
+  else mid=`${wheelSVG('ico')}<span class="ttl s">ルーレット</span>`;
+  if(st==='reveal'&&S.result){const ids=Object.keys(S.result.picks).filter(id=>S.result.picks[id].card===c.id);
+    cls+=ids.length>1?' clash':ids.length===1?' got':' gone'}
+  else if(st==='done')cls+=' off';
+  return `<div class="${cls}" style="--i:${i}" data-cid="${esc(c.id)}" ${st==='pick'?`data-a="sel" data-id="${esc(c.id)}" role="button" tabindex="0"`:''} aria-label="${esc(label(c))}" data-sel="${sel===c.id}">${ix}${mid}</div>`;
+}
+function cardText(c){
+  if(c.k==='num')return['数字 '+c.v,'取れたら'+c.v+'点'];
+  if(c.k==='one')return[c.a<c.b?'ひとりだけ低い':'ひとりだけ高い',esc(nmY(c.who))+'は'+c.a+'点、他の人は'+c.b+'点。'+(c.who===me?'':'<br>あなたなら <b style="display:inline">'+val(c,me)+'点</b>')];
+  if(c.k==='sk')return['スキル「'+SK[c.s].n+'」','取ると自分のスキル一覧に入る。'+skd(c.s)];
+  if(c.k==='jack')return['一攫千金','だれともかぶらなければ＋'+half()+'点。かぶったら全員0点、次のターンおやすみ'];
+  return['ルーレット','ちょうど2人が選ぶとルーレット開始。全員が1〜10に点を賭けられる（当たり5倍）'];
+}
+function mySkills(){
+  const h=S.hands[me];if(!h)return'';
+  return `<h3>あなたのスキル</h3><ul class="mysk">${['zero','vac','rob','barrier'].map(k=>`<li class="${h[k]?'':'none'}">${IC[k].replace('<svg','<svg class="si"')}<span><b>${SK[k].n}</b><br>${esc(skd(k))}</span><span class="ct">×${h[k]}</span></li>`).join('')}</ul>`;
+}
+function drawer(){
+  const cnt={};S.cards.forEach(c=>{const k=kk(c);cnt[k]=(cnt[k]||0)+1});
+  const H=half();
+  const G=[
+    ['基本カード',[['num',{k:'num',v:7},'数字（1〜10）','取れたら書いてある点がもらえる。'],
+      ['hi',{k:'one',who:'__x',a:9,b:1},'ひとりだけ高い','名前の人だけ高い点、ほかの人は低い点になる。']]],
+    ['スキルカード',[['zero',{k:'sk',s:'zero'},'ゼロ','取ると手札に入る。カードを選ぶときに使い、指名した相手の合計点を0にする。'],
+      ['vac',{k:'sk',s:'vac'},'掃除機','取ると手札に入る。選ぶときに使い、相手から1〜'+H+'点をランダムで吸い取る。'],
+      ['rob',{k:'sk',s:'rob'},'強奪','取ると手札に入る。選ぶときにセットすると、自分を入れて2人でかぶったときに無理やり奪い取る。'],
+      ['barrier',{k:'sk',s:'barrier'},'バリア','取ると手札に入る。持っているだけで、ゼロと掃除機を自動で1回防ぐ。']]],
+    ['スペシャルカード',[['jack',{k:'jack'},'一攫千金','かぶらなければ＋'+H+'点（目標の半分）。かぶった人は全員0点になり、次のターンおやすみ。'],
+      ['roul',{k:'roul'},'ルーレット','ちょうど2人が選ぶとルーレット開始。全員が1〜10の数字に自分の点を賭けられる。当たりは5倍、はずれは賭けた点を失う。']]]
+  ];
+  const body=G.map(([h,list])=>`<h3>${h}</h3><ul class="cat">${list.map(([k,c,t,d])=>`<li class="${cnt[k]?'on':''}">${cnt[k]?`<span class="bd">場に${cnt[k]}枚</span>`:''}${cardHTML({...c,id:'cat_'+k},'done',0)}<span><b>${t}</b>${d}</span></li>`).join('')}</ul>`).join('');
+  return `<aside class="dr${listOpen?' open':''}" aria-label="カード説明"><button class="drtab" data-a="tab" aria-expanded="${listOpen}">カード説明</button><div class="in"><div class="drhead"><p>光っているカードが、いま場に出ています</p><button class="drx" data-a="tab" aria-label="閉じる">×</button></div>${body}</div></aside>`;
+}
+function side(st){
+  const items=S.cards.map((c,i)=>{
+    const k=kk(c),[t,d]=cardText(c);let pk='',x='';
+    if(st==='reveal'&&S.result){const ids=Object.keys(S.result.picks).filter(id=>S.result.picks[id].card===c.id);
+      if(ids.length)pk=`<div class="pk">${ids.map(id=>`<span style="--pc:${pcol(id)}">${esc(nmY(id))}${S.result.picks[id].skill==='rob'?'（強奪）':''}</span>`).join('')}${ids.length>1?'<span style="--pc:#ff4b3e;color:#fff">かぶり</span>':''}</div>`;else x=' x'}
+    const mine=cur(me);
+    return `<li class="k-${k}${x}" ${st==='pick'?`data-a="sel" data-id="${esc(c.id)}"`:''} data-on="${sel===c.id||(st!=='pick'&&mine&&mine.card===c.id)}"><span class="n">${i+1}<br>${SUIT[k]}</span><span><b>${t}</b><small>${d}</small>${pk}</span></li>`}).join('');
+  return `<aside class="side">${mySkills()}<h3>場のカード</h3><ul class="lst">${items}</ul></aside>`;
+}
+function table(st,anim,drawA){
+  const N=S.players.length,mi=Math.max(0,S.players.findIndex(p=>p.id===me));
+  const seats=S.players.map((p,i)=>{
+    const k=(i-mi+N)%N,ang=Math.PI/2+k*2*Math.PI/N,x=50+46*Math.cos(ang),y=50+45.5*Math.sin(ang),off=isOff(p.id);
+    let bub='';
+    if(S.status==='pick')bub=off?'<span class="bub zz">おやすみ</span>':(p.bot||cur(p.id))?'<span class="bub ok">決めた！</span>':'<span class="bub">考え中…</span>';
+    else if(S.status==='bet')bub=(p.bot||curBet(p.id))?'<span class="bub ok">賭けた！</span>':'<span class="bub">考え中…</span>';
+    const h=S.hands[p.id]||{},n=(h.zero||0)+(h.vac||0)+(h.rob||0);
+    const win=S.status==='end'&&S.winners.includes(p.id);
+    return `<div class="seat${p.id===me?' me':''}${win?' win':''}${off&&S.status==='pick'?' zz':''}" data-pid="${esc(p.id)}" style="left:${x}%;top:${y}%;--pc:${pcol(p.id)}">${bub}<div class="av">${esc([...p.name][0]||'？')}</div><span class="nmx">${esc(nmY(p.id))}</span><span class="pt">${h.barrier>0?SHIELD+(h.barrier>1?h.barrier:''):''}${S.scores[p.id]}</span>${n?`<span class="sk">スキル${n}</span>`:''}</div>`}).join('');
+  return `<div class="tb${anim}" id="tb"><div class="felt"></div><div class="turnlbl">ターン${S.turn}　新しいカード${S.cards.length}枚</div><div class="cards" id="cards">${S.cards.map((c,i)=>cardHTML(c,st,i)).join('')}</div><div class="tk" id="tk"></div>${seats}</div>`;
+}
+function layout(){
+  const tb=$('#tb'),box=$('#cards');if(!tb||!box)return;
+  const n=S.cards.length,W=box.clientWidth,H=box.clientHeight,g=6;let best=0,bc=1;
+  for(let c=1;c<=n;c++){const r=Math.ceil(n/c),w=Math.min((W-g*(c-1))/c,((H-g*(r-1))/r)*5/7);if(w>best){best=w;bc=c}}
+  box.style.gridTemplateColumns=`repeat(${bc},${Math.floor(Math.min(best,140))}px)`;
+  const T=tb.getBoundingClientRect(),me0=tb.querySelector('.seat.me');
+  if(me0){const m=me0.getBoundingClientRect();box.querySelectorAll('.cd').forEach(el=>{const r=el.getBoundingClientRect();el.style.setProperty('--dx',(m.left-r.left)+'px');el.style.setProperty('--dy',(m.top-r.top)+'px')})}
+  const toks=[];
+  const rev=(S.status==='reveal'||S.status==='end'||S.status==='bet')&&S.result&&S.result.turn===S.turn;
+  if(rev)Object.entries(S.result.picks).forEach(([pid,pk])=>toks.push({pid,card:pk.card,ghost:false}));
+  else if(S.status==='pick'){const m=cur(me);if(m)toks.push({pid:me,card:m.card,ghost:false});else if(sel)toks.push({pid:me,card:sel,ghost:true})}
+  const ak=S.game+':'+S.turn+':'+S.status,doAnim=rev&&S.status!=='bet'&&ak!==drawnKey&&!ovBusy;if(doAnim)drawnKey=ak;
+  const layer=$('#tk'),sig=ak+'|'+Math.round(T.width)+'|'+JSON.stringify(toks);
+  if(!doAnim&&sig===lastSig&&layer.childElementCount)return;lastSig=sig;layer.innerHTML='';
+  const byCard={};toks.forEach(t=>(byCard[t.card]=byCard[t.card]||[]).push(t));
+  let d=0;
+  Object.entries(byCard).forEach(([card,list])=>{
+    const ce=box.querySelector(`[data-cid="${CSS.escape(card)}"]`);if(!ce)return;
+    const b=ce.getBoundingClientRect(),ts=Math.max(22,Math.min(34,b.width*.42)),step=Math.min(ts*.8,(b.width-ts*.4)/Math.max(1,list.length));
+    list.forEach((t,i)=>{
+      const x=b.left-T.left+b.width/2+(i-(list.length-1)/2)*step,y=b.top-T.top+b.height*.2;
+      const el=document.createElement('div');el.className='tok'+(t.ghost?' ghost':'');el.style.cssText=`left:${x}px;top:${y}px;--ts:${ts}px;--pc:${pcol(t.pid)}`;
+      el.textContent=[...nm(t.pid)][0]||'？';layer.appendChild(el);
+      if(doAnim){const se=tb.querySelector(`.seat[data-pid="${CSS.escape(t.pid)}"] .av`);if(se){const a=se.getBoundingClientRect(),sx=a.left-T.left+a.width/2-x,sy=a.top-T.top+a.height/2-y;
+        el.animate([{transform:`translate(${sx}px,${sy}px) scale(1.4)`},{transform:`translate(${sx*.45}px,${sy*.45-40}px) scale(1.5)`,offset:.5},{transform:'none'}],{duration:650,delay:d*1000,easing:'cubic-bezier(.3,.6,.3,1)',fill:'backwards'});d+=.14}}
+    });
+  });
+  if(doAnim&&S.result.before){
+    const t0=d*1000+700;
+    S.players.forEach(p=>{const dv=S.scores[p.id]-(S.result.before[p.id]||0);if(!dv)return;
+      const st=tb.querySelector(`.seat[data-pid="${CSS.escape(p.id)}"]`),pt=st&&st.querySelector('.pt');if(!pt)return;const r=st.querySelector('.av').getBoundingClientRect();
+      const f=document.createElement('div');f.className='flt'+(dv<0?' neg':'');f.textContent=(dv>0?'+':'−')+Math.abs(dv);f.style.cssText=`left:${r.left-T.left+r.width/2}px;top:${r.top-T.top}px;animation-delay:${t0}ms`;layer.appendChild(f);
+      setTimeout(()=>{pt.classList.remove('bump');void pt.offsetWidth;pt.classList.add('bump')},t0+250)});
+  }
+}
+function after(){layout();if(ro)ro.disconnect();ro=new ResizeObserver(()=>layout());const tb=$('#tb');if(tb)ro.observe(tb)}
+function board(){
+  const mx=Math.max(S.target,...S.players.map(p=>S.scores[p.id]));
+  return `<div class="panel"><div class="sb">${S.players.map(p=>`<div class="sr${p.id===me?' me':''}"><span class="nm">${esc(nmY(p.id))}</span><div class="bar"><i style="width:${Math.min(100,S.scores[p.id]/mx*100)}%"></i></div><span class="sc">${S.scores[p.id]}</span></div>`).join('')}</div><p class="note">目標 ${S.target}点</p></div>`;
+}
+function handBar(){
+  const h=S.hands[me],use=['zero','vac','rob'].filter(k=>h[k]>0);
+  if(!use.length&&!h.barrier)return '<p class="handlbl">あなたのスキルカード<small>まだありません。場のスキルカードを取ると、ここに並びます。</small></p>';
+  return `<div><p class="handlbl">あなたのスキルカード<small>タップすると、カードを取る前に発動</small></p><div class="handrow">${use.map(k=>`<button class="hc" data-a="usk" data-s="${k}" aria-pressed="${selSkill===k}"><span class="cnt">×${h[k]}</span>${IC[k].replace('<svg','<svg class="si"')}<b>${SK[k].n}</b><span>${k==='rob'?'かぶったら奪う':'相手を選ぶ'}</span></button>`).join('')}${h.barrier?`<button class="hc pas" disabled><span class="cnt">×${h.barrier}</span>${IC.barrier.replace('<svg','<svg class="si"')}<b>バリア</b><span>自動で守る</span></button>`:''}</div></div>`;
+}
+function betScreen(){
+  const by=(S.result.rlBy||[]).map(nmY).join('と'),mine=curBet(me),inGame=S.players.some(p=>p.id===me),host=S.host===me;
+  const humans=S.players.filter(p=>!p.bot),done=humans.filter(p=>curBet(p.id)).length,sc=inGame?S.scores[me]:0;
+  betAmt=Math.min(betAmt,sc);
+  let body;
+  if(!inGame)body='<p class="lead">観戦中</p>';
+  else if(mine)body=`<p class="lead">${mine.amt?mine.num+' に '+mine.amt+'点 賭けました':'今回は賭けません'}<br>ほかの人を待っています（${done}/${humans.length}）</p>${host&&done<humans.length?'<div class="btns"><button data-a="bforce">待たずに回す</button></div>':''}`;
+  else body=`<div class="nums">${Array.from({length:10},(_,i)=>`<button class="${i%2?'b':'r'}" data-a="bnum" data-v="${i+1}" aria-pressed="${betNum===i+1}">${i+1}</button>`).join('')}</div>
+    <div class="amt"><div class="v"><span id="bv">${betAmt}</span>点を賭ける</div><input type="range" id="bamt" min="0" max="${sc}" value="${betAmt}" aria-label="賭ける点" ${sc?'':'disabled'}>
+    <div class="seg" style="justify-content:center">${[['0',0],['半分',Math.floor(sc/2)],['全部',sc]].map(([l,v])=>`<button data-a="bq" data-v="${v}">${l}</button>`).join('')}</div></div>
+    <div class="btns"><button class="gold" data-a="bet" ${betAmt>0&&!betNum?'disabled':''}>${betAmt>0?(betNum?betNum+' に '+betAmt+'点 賭ける':'数字をえらんでください'):'賭けないで見る'}</button></div>`;
+  return `<div class="rlw"><h2>ルーレットタイム！</h2><p class="lead">${esc(by)}がルーレットを引いた。<br>1〜10のどれかに、自分の点を賭けよう（あなたは${sc}点）。当たりは5倍！</p>
+  <div class="wheelbox"><div class="ptr"></div><div class="wheel idle">${wheelSVG()}</div></div>${body}</div>`;
+}
+function game(){
+  const dk=S.game+':'+S.turn,sk=dk+':'+S.status,anim=S.status==='pick'&&dk!==lastDeal?' anim':'',drawA=sk!==lastStat;lastDeal=dk;lastStat=sk;
+  const host=S.host===me,inGame=S.players.some(p=>p.id===me);
+  const head=top(`<span class="pill">${mode==='local'?'練習':'部屋 '+esc(code)}・ターン${S.turn}・目標${S.target}</span><button data-a="quit" style="min-height:36px;padding:4px 12px">やめる</button>`);
+  if(S.status==='bet'){app.innerHTML=head+`<div class="stage"><div>`+table('reveal','',drawA)+`</div></div>`+betScreen();after();return}
+  if(S.status==='end'){
+    const w=S.winners.map(nmY).join('・');
+    app.innerHTML=head+(S.result?table('reveal','',drawA):'')+`<div class="panel win"><p style="margin:0"><b>ゲーム終了</b></p><p class="disp">${esc(w)} の勝ち！</p></div>
+    ${S.result?`<div class="panel"><h2>最後のターン</h2><ul class="log">${S.result.lines.map(l=>`<li class="${l.t}">${esc(l.x)}</li>`).join('')}</ul></div>`:''}
+    ${board()}<div class="act">${host?'<button class="pri" data-a="again">もう一回（同じメンバー）</button>':''}<button data-a="leave">ホームへ</button></div>`;
+    after();return;
+  }
+  if(S.status==='reveal'){
+    app.innerHTML=head+`<div class="stage"><div>`+table('reveal','',drawA)+`</div>${side('reveal')}</div>
+    <div class="act">${host?'<button class="pri" data-a="next">次のターンへ（カードを配り直す）</button>':'<p class="pill" style="justify-self:center">ホストが次のターンを配るのを待っています…</p>'}</div>
+    <div class="panel"><h2>ターン${S.turn}の結果</h2><ul class="log">${S.result.lines.map(l=>`<li class="${l.t}">${esc(l.x)}</li>`).join('')}</ul></div>`;
+    after();return;
+  }
+  const mine=cur(me),humans=S.players.filter(p=>!p.bot&&!isOff(p.id)),done=humans.filter(p=>cur(p.id)).length;
+  const c=S.cards.find(x=>x.id===sel),others=S.players.filter(p=>p.id!==me),off=isOff(me);
+  let act='';
+  if(!inGame)act='<p class="pill">観戦中</p>';
+  else if(off)act=`<div class="sel-info">このターンはおやすみ<small>一攫千金でかぶったため。ほかの人を待っています（${done}/${humans.length}）</small></div>${host&&done<humans.length?'<button data-a="force">待たずに結果を出す</button>':''}`;
+  else if(mine){const mc=S.cards.find(x=>x.id===mine.card);act=`<div class="sel-info">${mc?esc(label(mc)):''}を選びました${mine.skill?'（'+SK[mine.skill].n+(mine.target?'→'+esc(nm(mine.target)):'')+'）':''}<small>ほかの人を待っています（${done}/${humans.length}）</small></div>${host&&done<humans.length?'<button data-a="force">待たずに結果を出す</button>':''}`}
+  else{
+    const need=selSkill&&SK[selSkill].tgt;
+    act=(c?`<div class="sel-info"><b>${cardText(c)[0]}</b><small>${cardText(c)[1]}</small></div>`:'<div class="sel-info">テーブルのカードをタップして選ぼう<small>かぶったらだれも取れない</small></div>')
+      +handBar()
+      +(need?`<div><b>${SK[selSkill].n}をだれに使う？</b><div class="seg" style="margin-top:6px">${others.map(p=>`<button data-a="tgt" data-id="${esc(p.id)}" aria-pressed="${selTarget===p.id}">${esc(p.name)}（${S.scores[p.id]}）</button>`).join('')}</div></div>`:'')
+      +`<button class="pri" data-a="submit" ${!c||(need&&!selTarget)?'disabled':''}>${c?(selSkill?SK[selSkill].n+'を使って決定':'このカードに決定'):'カードをえらんでください'}</button>`;
+  }
+  app.innerHTML=head+`<div class="stage"><div>`+table(mine||!inGame||off?'done':'pick',anim,false)+`${msg?`<p class="err">${esc(msg)}</p>`:''}<div class="act" style="padding-bottom:12px">${act}</div></div>${side(mine||!inGame||off?'done':'pick')}</div><div style="height:90px"></div>`;
+  after();
+}
+
+app.addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const a=b.dataset.a,id=b.dataset.id;
+  if(a==='create')create();else if(a==='join')join();else if(a==='resume')resumeHost();else if(a==='quit'){if(b.dataset.ok){leave()}else{b.dataset.ok=1;b.textContent=role==='host'?'部屋を閉じる？':'本当にやめる？';setTimeout(()=>{if(b.isConnected){delete b.dataset.ok;b.textContent='やめる'}},3000)}}else if(a==='rejoin')join(true);else if(a==='share'){const u=location.origin+location.pathname+'#'+code,t='カブリ禁止で遊ぼう！ 招待コード '+code;if(navigator.share)navigator.share({title:'カブリ禁止',text:t,url:u}).catch(()=>{});else{try{navigator.clipboard.writeText(t+' '+u).then(()=>{b.textContent='リンクをコピーしました'})}catch(err){}}}else if(a==='practice')practice();else if(a==='leave')leave();
+  else if(a==='copy'){try{navigator.clipboard.writeText(code).then(()=>{b.textContent='コピーしました'},()=>{b.textContent='コード: '+code})}catch(err){b.textContent='コード: '+code}}
+  else if(a==='addbot'){const used=S.bots.map(x=>x.name),n=BOTS.find(x=>!used.includes(x))||'CPU';upd(s=>s.bots.push({id:'b'+Date.now().toString(36),name:n,bot:true}))}
+  else if(a==='rmbot')upd(s=>{s.bots=s.bots.filter(x=>x.id!==id)});
+  else if(a==='target')upd(s=>{s.target=+b.dataset.v});
+  else if(a==='start')start();else if(a==='next')next();
+  else if(a==='again')upd(s=>{s.status='lobby';s.result=null;s.winners=null});
+  else if(a==='force')hostCheck(true);
+  else if(a==='bforce')hostCheck(true);
+  else if(a==='sel'){sel=id;render()}
+  else if(a==='usk'){const s=b.dataset.s;selSkill=selSkill===s?null:s;selTarget=null;render()}
+  else if(a==='tgt'){selTarget=id;render()}
+  else if(a==='tab'){listOpen=!listOpen;const sd=$('.dr');if(sd){sd.classList.toggle('open',listOpen);sd.querySelector('.drtab').setAttribute('aria-expanded',listOpen)}}
+  else if(a==='bnum'){betNum=+b.dataset.v;render()}
+  else if(a==='bq'){betAmt=+b.dataset.v;render()}
+  else if(a==='bet'){
+    const pk={id:me,game:S.game,turn:S.turn,num:betAmt>0?betNum:0,amt:betAmt};
+    betsMap[me]=pk;render();
+    if(role==='guest'){if(!send({t:'bet',pk})){delete betsMap[me];render()}}else{if(role==='host')broadcast();hostCheck()}
+  }
+  else if(a==='submit'){
+    const c=S.cards.find(x=>x.id===sel);if(!c)return;
+    const pk={id:me,game:S.game,turn:S.turn,card:c.id,skill:selSkill,target:selSkill&&SK[selSkill].tgt?selTarget:null};
+    picksMap[me]=pk;render();
+    if(role==='guest'){if(!send({t:'pick',pk})){delete picksMap[me];render()}}else{if(role==='host')broadcast();hostCheck()}
+  }
+});
+app.addEventListener('input',e=>{if(e.target.id==='bamt'){betAmt=+e.target.value;const v=$('#bv');if(v)v.textContent=betAmt;const bt=app.querySelector('[data-a=bet]');if(bt){bt.disabled=betAmt>0&&!betNum;bt.textContent=betAmt>0?(betNum?betNum+' に '+betAmt+'点 賭ける':'数字をえらんでください'):'賭けないで見る'}}});
+app.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.dataset&&e.target.dataset.a==='sel'){e.preventDefault();e.target.click()}});
+render();
+}
+
+</script>
+</body>
+</html>
