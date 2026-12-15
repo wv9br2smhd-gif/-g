@@ -93,6 +93,10 @@ input{font:inherit;font-size:16px;min-height:48px;border:3px solid var(--line);b
 .seat .nmx{background:var(--card);border:2px solid var(--line);border-radius:8px;padding:0 6px;font-size:12px;font-weight:800;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .seat .pt{font:400 clamp(19px,5.4vw,24px)/1.15 "Dela Gothic One",sans-serif;display:flex;align-items:center;gap:3px;background:var(--ink);color:var(--bg);border-radius:10px;padding:1px 9px;margin-top:1px}
 .seat .pt .sh{width:16px;height:16px}
+.chs{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 3px;align-items:center;margin-top:2px}
+.av .bdg,.chs .bdg{display:flex;align-items:center;gap:1px;background:#fff;color:#1b1b3a;border:2px solid #1b1b3a;border-radius:999px;padding:1px 6px 1px 3px;white-space:nowrap}
+.chs .bdg .sh{width:14px;height:14px}
+.chs .bdg b{font:800 12px/1 "M PLUS Rounded 1c",sans-serif}
 .seat .bub{position:absolute;top:-14px;white-space:nowrap;font-size:11px;font-weight:800;background:#fff;color:#1b1b3a;border:2px solid #1b1b3a;border-radius:10px;padding:0 6px}
 .seat .bub.ok{background:#1b1b3a;color:#ffd23f}
 .seat.win .av{animation:hop .6s ease-in-out infinite alternate}@keyframes hop{to{transform:translateY(-6px)}}
@@ -676,13 +680,13 @@ function side(st){
 function table(st,anim,drawA){
   const N=S.players.length,mi=Math.max(0,S.players.findIndex(p=>p.id===me));
   const seats=S.players.map((p,i)=>{
-    const k=(i-mi+N)%N,ang=Math.PI/2+k*2*Math.PI/N,x=50+46*Math.cos(ang),y=50+45.5*Math.sin(ang),off=isOff(p.id);
+    const k=(i-mi+N)%N,ang=Math.PI/2+k*2*Math.PI/N,x=Math.min(89,Math.max(11,50+46*Math.cos(ang))),y=50+45.5*Math.sin(ang),off=isOff(p.id);
     let bub='';
     if(S.status==='pick')bub=off?'<span class="bub zz">おやすみ</span>':(p.bot||cur(p.id))?'<span class="bub ok">決めた！</span>':'<span class="bub">考え中…</span>';
     else if(S.status==='bet')bub=(p.bot||curBet(p.id))?'<span class="bub ok">賭けた！</span>':'<span class="bub">考え中…</span>';
     const h=S.hands[p.id]||{},n=(h.zero||0)+(h.vac||0)+(h.rob||0);
     const win=S.status==='end'&&S.winners.includes(p.id);
-    return `<div class="seat${p.id===me?' me':''}${win?' win':''}${off&&S.status==='pick'?' zz':''}" data-pid="${esc(p.id)}" style="left:${x}%;top:${y}%;--pc:${pcol(p.id)}">${bub}<div class="av">${esc([...p.name][0]||'？')}</div><span class="nmx">${esc(nmY(p.id))}</span><span class="pt">${h.barrier>0?SHIELD+(h.barrier>1?h.barrier:''):''}${S.scores[p.id]}</span>${n?`<span class="sk">スキル${n}</span>`:''}</div>`}).join('');
+    return `<div class="seat${p.id===me?' me':''}${win?' win':''}${off&&S.status==='pick'?' zz':''}" data-pid="${esc(p.id)}" style="left:${x}%;top:${y}%;--pc:${pcol(p.id)}">${bub}<div class="av">${esc([...p.name][0]||'？')}</div><span class="nmx">${esc(nmY(p.id))}</span><span class="pt">${S.scores[p.id]}</span>${n||h.barrier>0?`<span class="chs">${h.barrier>0?`<span class="bdg" title="バリア${h.barrier}枚">${SHIELD}<b>×${h.barrier}</b></span>`:''}${n?`<span class="sk">スキル${n}</span>`:''}</span>`:''}</div>`}).join('');
   return `<div class="tb${anim}" id="tb"><div class="felt"></div><div class="turnlbl">ターン${S.turn}　新しいカード${S.cards.length}枚</div><div class="cards" id="cards">${S.cards.map((c,i)=>cardHTML(c,st,i)).join('')}</div><div class="tk" id="tk"></div>${seats}</div>`;
 }
 function layout(){
