@@ -253,7 +253,9 @@ html{overflow-x:clip}
 </div>
 
 <div id="ov" role="dialog" aria-live="polite"></div>
-<script src="mqtt.min.js"></script>
+<script src="firebase-app-compat.js"></script>
+<script src="firebase-database-compat.js"></script>
+<script src="config.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -388,23 +390,54 @@ function finish(s){
   return s;
 }
 
-/* ---------- 同期（中継サーバー経由：ホストの端末が進行役） ---------- */
-const BROKERS=window.__BROKERS||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
-const TP='kaburi-g7q2/';
-let cli=null,brokerI=0,role=null,lost=false,hostSeen=0,pingT=null,watchT=null;
-const topS=c=>TP+(c||code)+'/s',topU=c=>TP+(c||code)+'/u',topP=c=>TP+(c||code)+'/p',topD=(id,c)=>TP+(c||code)+'/d/'+id;
-function netMsg(){return '中継サーバーにつながりませんでした。通信環境を確認して、もう一度試してください'}
-function connectBroker(i,will){return new Promise((res,rej)=>{
-  let c;try{c=mqtt.connect(BROKERS[i],{clientId:'kb_'+me.slice(1,9)+'_'+Math.random().toString(36).slice(2,7),clean:true,connectTimeout:8000,reconnectPeriod:2500,keepalive:30,will})}catch(e){rej(e);return}
-  const t=setTimeout(()=>{try{c.end(true)}catch(e){}rej(new Error('timeout'))},10000);
-  c.once('connect',()=>{clearTimeout(t);res(c)});c.on('error',()=>{});
-})}
-function waitRetained(c,topic,ms){return new Promise(res=>{
-  let done=false;const fin=m=>{if(done)return;done=true;c.removeListener('message',h);res(m)};
-  const h=(t,p)=>{if(t!==topic)return;let m=null;try{m=JSON.parse(p.toString())}catch(e){}fin(m)};
-  c.on('message',h);c.subscribe(topic,{qos:1});setTimeout(()=>fin(null),ms);
-})}
-const pubJ=(t,m,opt)=>{try{cli&&cli.publish(t,JSON.stringify(m),opt||{qos:1})}catch(e){}};
+/* ---------- 同期（Firebase Realtime Database：ホストの端末が進行役） ---------- */
+let setupMsg='',setupOk=false,setupOpen=false,fdb=null,role=null,lost=false,hostOnline=true,conn=true,offs=[],memberRef=null;
+const R=p=>fdb.ref('rooms/'+code+(p?'/'+p:''));
+const cfgUrl=()=>(window.FB_CONFIG&&window.FB_CONFIG.databaseURL)||'';
+const ownUrl=()=>cfgUrl()||ls.get('kbr_fburl')||'';
+const HM=location.hash.match(/^#([A-Z0-9]{4})(?:\.([a-z0-9.-]+\.(?:firebasedatabase\.app|firebaseio\.com)))?$/i)||[];
+let linkUrl=HM[2]?'https://'+HM[2].toLowerCase():'';
+const fbReady=()=>!!(window.firebase&&ownUrl());
+const joinReady=()=>!!(window.firebase&&(linkUrl||ownUrl()));
+let fdbUrl='';const fdbSeen=new Set();
+function pickUrl(t){const m=String(t||'').match(/https:\/\/[a-z0-9.-]+\.(?:firebasedatabase\.app|firebaseio\.com)/i);return m?m[0].toLowerCase():''}
+const tmo=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej({code:'timeout'}),ms))]);
+function errMsg(e){const c=String(e&&e.code||e&&e.message||'');return /PERMISSION/i.test(c)?'Firebaseのルールで止められました。ルールの設定を確認してください':'サーバーにつながりませんでした。通信環境を確認して、もう一度試してください'}
+function fbInit(url){
+  url=url||ownUrl();if(!window.firebase||!url)return false;
+  if(fdb&&fdbUrl===url)return true;
+  try{const name='kb_'+url.replace(/[^a-z0-9]/gi,'').slice(-40);
+    const app=(firebase.apps||[]).find(a=>a&&a.name===name)||firebase.initializeApp(url===cfgUrl()?window.FB_CONFIG:{databaseURL:url},name);
+    fdb=firebase.database(app);fdbUrl=url}catch(e){fdb=null;fdbUrl='';return false}
+  if(!fdbSeen.has(url)){fdbSeen.add(url);const my=fdb;
+  fdb.ref('.info/connected').on('value',s=>{
+    if(fdb!==my)return;
+    conn=!!s.val();
+    if(conn&&mode==='online'&&code){
+      if(role==='host'){R('hostOn').set(true);R('hostOn').onDisconnect().set(false);broadcast()}
+      else if(role==='guest'&&S&&S.status==='lobby'){memberRef=R('members/'+me);memberRef.set({id:me,name:myName,at:Date.now()});memberRef.onDisconnect().remove()}
+    }
+    updLost();
+  })}
+  return true;
+}
+async function fbTest(){
+  const inp=$('#fburl'),url=pickUrl(inp&&inp.value);
+  if(!url){setupMsg='URLが見つかりません。「https://」から「firebasedatabase.app」までを貼ってください';setupOk=false;render();return}
+  setupMsg='つながるか試しています…';setupOk=false;busy=true;render();
+  try{
+    if(!fbInit(url))throw{code:'init'};
+    const r=fdb.ref('rooms/TEST/ping'),v=Date.now();
+    await tmo(r.set(v),10000);const got=(await tmo(r.once('value'),10000)).val();await tmo(r.remove(),10000);
+    if(got!==v)throw{code:'mismatch'};
+    ls.set('kbr_fburl',url);setupMsg='つながりました！ これで「部屋を作る」が使えます';setupOk=true;setupOpen=false;
+  }catch(e){const c=String(e&&e.code||e&&e.message||'');
+    setupMsg=/PERMISSION/i.test(c)?'つながりましたが、ルールで止められました。手順3のルールを貼って「公開」を押したか確認してください':c==='init'?'このURLは使えないようです。もう一度コピーし直してください':'つながりませんでした。URLが合っているか、手順2でデータベースを作れているか確認してください';setupOk=false}
+  busy=false;render();
+}
+function updLost(){if(mode!=='online')return;const l=role==='guest'?(!conn||!hostOnline):!conn;if(l!==lost){lost=l;render()}}
+function listen(ref,cb){ref.on('value',cb,()=>{});offs.push(()=>ref.off('value',cb))}
+function stopAll(){offs.forEach(f=>{try{f()}catch(e){}});offs=[]}
 function commit(st){
   if(mode==='online'&&role!=='host')return;
   const pv=S&&S.game+':'+S.turn+S.status;S=st;if(pv!==S.game+':'+S.turn+S.status)resetSel();
@@ -421,105 +454,91 @@ function hostCheck(force){
 function newRoom(){return{status:'lobby',host:me,target:30,turn:0,game:0,bots:[],players:[],scores:{},hands:{},frozen:{},cards:[],result:null,winners:null}}
 function resetSel(){sel=null;selSkill=null;selTarget=null;betNum=null;betAmt=0}
 function genCode(){const a='ACDEFGHJKLMNPQRTUVWXY34679';let c='';for(let i=0;i<4;i++)c+=a[ri(0,a.length-1)];return c}
-const pub=map=>{const o={};for(const k in map){const x=map[k];o[k]={id:x.id,game:x.game,turn:x.turn}}return o};
-function saveHost(){if(role==='host'&&S)ls.set('kbr_host',JSON.stringify({code,S,members,b:brokerI,at:Date.now()}))}
+function saveHost(){if(role==='host'&&S)ls.set('kbr_host',JSON.stringify({code,S,members,url:fdbUrl,at:Date.now()}))}
 function broadcast(){
-  if(role!=='host')return;
-  pubJ(topS(),{t:'state',at:Date.now(),S,members,picks:pub(picksMap),bets:pub(betsMap)},{qos:1,retain:true});
+  if(role!=='host'||!fdb||!code)return;
+  R('state').set({json:JSON.stringify(S),at:Date.now()}).catch(()=>{});
   saveHost();
 }
-async function anyBroker(first,will){
-  const order=[first,...BROKERS.map((_,i)=>i).filter(i=>i!==first)];
-  for(const i of order){try{const c=await connectBroker(i,will);return{c,i}}catch(e){}}
-  return null;
-}
+const mapOf=v=>{const o={};if(v&&typeof v==='object')for(const k in v){const x=v[k];if(x&&x.id)o[x.id]=x}return o};
 function hostWire(){
-  cli.subscribe(topU(),{qos:1});
-  cli.on('message',(t,p)=>{if(t!==topU())return;let m=null;try{m=JSON.parse(p.toString())}catch(e){}if(m)onHostMsg(m)});
-  cli.on('connect',()=>{cli.subscribe(topU(),{qos:1});broadcast()});
-  clearInterval(pingT);pingT=setInterval(()=>pubJ(topP(),{t:'ping',at:Date.now()},{qos:0}),8000);
-  pubJ(topP(),{t:'ping',at:Date.now()},{qos:0});
+  listen(R('members'),s=>{
+    members=Object.values(mapOf(s.val())).sort((a,b)=>a.at-b.at);
+    if(!members.some(m=>m.id===me)){const m0={id:me,name:myName,at:0};members.unshift(m0);R('members/'+me).set(m0)}
+    if(S&&S.status==='lobby'&&members.length+S.bots.length>8){const extra=members.slice(8-S.bots.length);extra.forEach(m=>{if(m.id!==me)R('members/'+m.id).remove()})}
+    render();
+  });
+  listen(R('picks'),s=>{picksMap=mapOf(s.val());render();hostCheck()});
+  listen(R('bets'),s=>{betsMap=mapOf(s.val());render();hostCheck()});
+  R('hostOn').set(true);R('hostOn').onDisconnect().set(false);
 }
-function onHostMsg(m){
-  if(!m||typeof m!=='object'||!S)return;
-  const id=String(m.from||'').slice(0,40);if(!id||id===me)return;
-  if(m.t==='join'){
-    const name=String(m.name||'').trim().slice(0,10)||'ゲスト';
-    const known=S.players.some(p=>p.id===id)||members.some(x=>x.id===id);
-    if(S.status!=='lobby'&&!S.players.some(p=>p.id===id)){pubJ(topD(id),{t:'reject',msg:'この部屋のゲームはもう始まっています'});return}
-    if(!known&&members.length+S.bots.length>=8){pubJ(topD(id),{t:'reject',msg:'この部屋は満員です（8人まで）'});return}
-    const ex=members.find(x=>x.id===id);if(ex)ex.name=name;else if(S.status==='lobby')members.push({id,name,at:Date.now()});
-    broadcast();render();return;
-  }
-  if(!members.some(x=>x.id===id)&&!S.players.some(p=>p.id===id))return;
-  const pk=m.pk||{};
-  if(m.t==='pick'&&S.status==='pick'&&+pk.game===S.game&&+pk.turn===S.turn){picksMap[id]={id,game:S.game,turn:S.turn,card:String(pk.card),skill:pk.skill?String(pk.skill):null,target:pk.target?String(pk.target):null};broadcast();render();hostCheck()}
-  else if(m.t==='bet'&&S.status==='bet'&&+pk.game===S.game&&+pk.turn===S.turn){betsMap[id]={id,game:S.game,turn:S.turn,num:(+pk.num|0),amt:(+pk.amt|0)};broadcast();render();hostCheck()}
-  else if(m.t==='leave'&&S.status==='lobby'){members=members.filter(x=>x.id!==id);broadcast();render()}
+function guestWire(){
+  listen(R('state'),s=>{
+    const v=s.val();
+    if(!v){if(mode==='online'&&role==='guest'){leave(true);msg='ホストが部屋を閉じました';render()}return}
+    let st;try{st=JSON.parse(v.json)}catch(e){return}
+    const prev=S&&S.game+':'+S.turn+S.status;S=st;
+    if(prev!==S.game+':'+S.turn+S.status)resetSel();
+    if(S.status!=='lobby'&&memberRef){memberRef.onDisconnect().cancel();memberRef=null}
+    if(S.status!=='lobby'&&!S.players.some(p=>p.id===me)){leave(true);msg='この部屋のゲームはもう始まっています';render();return}
+    render();
+  });
+  listen(R('members'),s=>{members=Object.values(mapOf(s.val())).sort((a,b)=>a.at-b.at);render()});
+  listen(R('picks'),s=>{const m=mapOf(s.val()),mine=picksMap[me];picksMap=m;if(mine&&!m[me]&&S&&mine.game===S.game&&mine.turn===S.turn)picksMap[me]=mine;render()});
+  listen(R('bets'),s=>{const m=mapOf(s.val()),mine=betsMap[me];betsMap=m;if(mine&&!m[me]&&S&&mine.game===S.game&&mine.turn===S.turn)betsMap[me]=mine;render()});
+  listen(R('hostOn'),s=>{hostOnline=s.val()!==false;updLost()});
 }
 async function create(){
-  if(!saveName())return;if(!window.mqtt){msg='通信の準備ができていません。ページを読み込み直してください';render();return}
-  busy=true;msg='中継サーバーにつないでいます…';render();
-  const r=await anyBroker(0);if(!r){msg=netMsg();busy=false;render();return}
-  cli=r.c;brokerI=r.i;
-  code=null;
-  for(let i=0;i<6;i++){const c=genCode(),ex=await waitRetained(cli,topS(c),1500);cli.unsubscribe(topS(c));if(!ex||ex.t!=='state'||Date.now()-(ex.at||0)>6*3600e3){code=c;break}}
-  if(!code){msg='部屋を作れませんでした。もう一度試してください';busy=false;try{cli.end(true)}catch(e){}cli=null;render();return}
-  role='host';mode='online';S=newRoom();members=[{id:me,name:myName,at:Date.now()}];picksMap={};betsMap={};resolving=null;
-  hostWire();broadcast();busy=false;msg='';location.hash=code;render();
+  if(!saveName())return;if(!fbInit(ownUrl())){msg='部屋を作るには、下の「オンライン対戦の準備」が必要です';setupOpen=true;render();return}
+  busy=true;msg='部屋を作っています…';render();
+  try{
+    code=null;
+    for(let i=0;i<6&&!code;i++){const c=genCode(),v=(await tmo(fdb.ref('rooms/'+c+'/state').once('value'),12000)).val();if(!v||Date.now()-(v.at||0)>6*3600e3)code=c}
+    if(!code)throw{code:'busy'};
+    await tmo(R().set(null),12000);
+    role='host';mode='online';S=newRoom();members=[{id:me,name:myName,at:Date.now()}];picksMap={};betsMap={};resolving=null;lost=false;
+    await tmo(R('members/'+me).set(members[0]),12000);
+    hostWire();broadcast();location.hash=code+(fdbUrl&&fdbUrl!==cfgUrl()?'.'+fdbUrl.replace('https://',''):'');msg='';
+  }catch(e){msg=errMsg(e);mode=null;role=null;code=null;stopAll()}
+  busy=false;render();
 }
 async function resumeHost(){
   let sv;try{sv=JSON.parse(ls.get('kbr_host')||'null')}catch(e){}
   if(!sv||!sv.S){msg='再開できる部屋がありません';render();return}
+  if(!fbInit(sv.url||ownUrl())){msg='オンライン対戦の準備（Firebaseの設定）がまだです';render();return}
   busy=true;msg='部屋を開き直しています…';render();
-  const r=await anyBroker(sv.b|0);if(!r){msg=netMsg();busy=false;render();return}
-  cli=r.c;brokerI=r.i;code=sv.code;S=sv.S;members=sv.members||[];role='host';mode='online';picksMap={};betsMap={};resolving=null;
-  if(S.status==='lobby')members=members.filter(x=>x.id===me);
-  hostWire();broadcast();busy=false;msg='';location.hash=code;render();
+  try{
+    code=sv.code;const v=(await tmo(R('state').once('value'),12000)).val();
+    let st=sv.S;if(v){try{st=JSON.parse(v.json)}catch(e){}}
+    if(st.host!==me)throw{code:'nothost'};
+    S=st;role='host';mode='online';picksMap={};betsMap={};resolving=null;members=sv.members||[];lost=false;
+    hostWire();broadcast();location.hash=code+(fdbUrl&&fdbUrl!==cfgUrl()?'.'+fdbUrl.replace('https://',''):'');msg='';
+  }catch(e){msg=e&&e.code==='nothost'?'この部屋のホストではありません':errMsg(e);mode=null;role=null;stopAll()}
+  busy=false;render();
 }
 async function join(rejoin){
-  if(!rejoin&&!saveName())return;if(!window.mqtt){msg='通信の準備ができていません。ページを読み込み直してください';render();return}
+  if(!rejoin&&!saveName())return;if(!fbInit(rejoin?fdbUrl:(linkUrl||ownUrl()))){msg='招待リンクから開いてください（リンクに部屋の場所が入っています）';render();return}
   const c=rejoin?code:(($('#jc')||{}).value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   if(!c||c.length!==4){msg='招待コードは4文字です';render();return}
-  busy=true;msg=rejoin?'つなぎ直しています…':'部屋をさがしています…';render();
-  try{cli&&cli.end(true)}catch(e){}cli=null;
-  const will={topic:topU(c),payload:JSON.stringify({t:'leave',from:me}),qos:0,retain:false};
-  const order=[rejoin?brokerI:0,...BROKERS.map((_,i)=>i).filter(i=>i!==(rejoin?brokerI:0))];
-  let st=null,connected=false;
-  for(const i of order){
-    let k;try{k=await connectBroker(i,will)}catch(e){continue}
-    connected=true;const m=await waitRetained(k,topS(c),3500);
-    if(m&&m.t==='state'){cli=k;brokerI=i;st=m;break}
-    if(m&&m.t==='closed'){try{k.end(true)}catch(e){}busy=false;msg='その部屋はもう閉じられています';render();return}
-    try{k.end(true)}catch(e){}
-  }
-  if(!cli){busy=false;msg=connected?'その招待コードの部屋はありません':netMsg();render();return}
-  code=c;role='guest';mode='online';
-  cli.subscribe([topP(),topD(me)],{qos:1});
-  cli.on('message',(t,p)=>{let m=null;try{m=JSON.parse(p.toString())}catch(e){}if(!m)return;
-    if(t===topP()){hostSeen=Date.now();if(lost){lost=false;render()}}
-    else if(t===topS()||t===topD(me))onGuestMsg(m)});
-  cli.on('connect',()=>{pubJ(topU(),{t:'join',from:me,name:myName})});
-  hostSeen=Date.now();clearInterval(watchT);
-  watchT=setInterval(()=>{if(role!=='guest')return;const l=Date.now()-hostSeen>30000||!cli.connected;if(l!==lost){lost=l;render()}},4000);
-  onGuestMsg(st);
-  pubJ(topU(),{t:'join',from:me,name:myName});
-  busy=false;msg='';lost=false;location.hash=c;render();
+  stopAll();busy=true;msg=rejoin?'つなぎ直しています…':'部屋をさがしています…';render();
+  try{
+    const v=(await tmo(fdb.ref('rooms/'+c+'/state').once('value'),12000)).val();
+    if(!v){msg='その招待コードの部屋はありません';busy=false;if(!rejoin){mode=null;role=null}render();return}
+    const s0=JSON.parse(v.json);
+    if(s0.status!=='lobby'&&!s0.players.some(p=>p.id===me)){msg='この部屋のゲームはもう始まっています';busy=false;mode=null;role=null;render();return}
+    if(s0.status==='lobby'){const mv=(await tmo(fdb.ref('rooms/'+c+'/members').once('value'),12000)).val()||{};const n=Object.keys(mv).filter(k=>k!==me).length+s0.bots.length;if(n>=8){msg='この部屋は満員です（8人まで）';busy=false;mode=null;role=null;render();return}}
+    code=c;role='guest';mode='online';S=s0;lost=false;hostOnline=true;
+    if(s0.status==='lobby'){memberRef=R('members/'+me);await tmo(memberRef.set({id:me,name:myName,at:Date.now()}),12000);memberRef.onDisconnect().remove()}
+    guestWire();location.hash=c+(fdbUrl&&fdbUrl!==cfgUrl()?'.'+fdbUrl.replace('https://',''):'');msg='';
+  }catch(e){msg=errMsg(e);if(!rejoin){mode=null;role=null;code=null}stopAll()}
+  busy=false;render();
 }
-function onGuestMsg(m){
-  if(!m||typeof m!=='object')return;
-  if(m.t==='reject'||m.t==='closed'){const t=m.t==='closed'?'ホストが部屋を閉じました':m.msg;leave(true);msg=t;render();return}
-  if(m.t==='state'&&m.S){
-    const prev=S&&S.game+':'+S.turn+S.status,myP=picksMap[me],myB=betsMap[me];
-    S=m.S;members=m.members||[];picksMap=m.picks||{};betsMap=m.bets||{};
-    if(myP&&picksMap[me]&&picksMap[me].game===myP.game&&picksMap[me].turn===myP.turn)picksMap[me]=myP;
-    if(myB&&betsMap[me]&&betsMap[me].game===myB.game&&betsMap[me].turn===myB.turn)betsMap[me]=myB;
-    if(prev!==S.game+':'+S.turn+S.status)resetSel();
-    if(m.at)hostSeen=Math.max(hostSeen,Math.min(Date.now(),m.at));
-    render();
-  }
+function send(m){
+  if(!fdb||!code)return false;
+  const p=m.t==='pick'?'picks/':m.t==='bet'?'bets/':null;if(!p)return false;
+  R(p+me).set(m.pk).catch(e=>{msg=errMsg(e);if(m.t==='pick')delete picksMap[me];else delete betsMap[me];render()});
+  return true;
 }
-function send(m){if(cli&&cli.connected){pubJ(topU(),{...m,from:me});return true}lost=true;render();return false}
 function practice(){
   if(!saveName())return;
   mode='local';role=null;code='練習';S=newRoom();S.bots=[{id:'b0',name:BOTS[0],bot:true},{id:'b1',name:BOTS[1],bot:true}];
@@ -527,19 +546,15 @@ function practice(){
 }
 function leave(quiet){
   me=realMe;hs=null;
-  const c=cli;clearInterval(pingT);clearInterval(watchT);
-  if(c){if(role==='guest')pubJ(topU(),{t:'leave',from:me},{qos:0});
-    if(role==='host'){pubJ(topS(),{t:'closed',at:Date.now()},{qos:1,retain:true});ls.set('kbr_host','')}
-    setTimeout(()=>{try{c.end()}catch(e){}},600)}
-  cli=null;role=null;mode=null;S=null;code=null;members=[];picksMap={};betsMap={};lost=false;resetSel();
+  stopAll();
+  if(fdb&&code&&mode==='online'){
+    if(role==='host'){R('hostOn').onDisconnect().cancel();R().remove();ls.set('kbr_host','')}
+    else if(memberRef){memberRef.onDisconnect().cancel();memberRef.remove()}
+  }
+  memberRef=null;role=null;mode=null;S=null;code=null;members=[];picksMap={};betsMap={};lost=false;hostOnline=true;resetSel();
   try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
   if(!quiet)msg='';render();
 }
-document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState!=='visible'||!cli)return;
-  if(!cli.connected){try{cli.reconnect()}catch(e){}}
-  if(role==='host')broadcast();
-});
 function saveName(){const v=($('#nm')?.value||'').trim().slice(0,10);if(!v){msg='名前を入れてください';render();return false}myName=v;ls.set('kbr_name',v);msg='';return true}
 
 /* ---------- ホスト操作 ---------- */
@@ -595,7 +610,7 @@ function effects(){
 
 /* ---------- 画面 ---------- */
 function render(){
-  if(lost&&role==='guest'&&mode==='online'){render1();if(!$('#lostb'))app.insertAdjacentHTML('afterbegin',`<div class="panel" id="lostb" style="background:#ff4b3e;color:#fff;border-color:#1b1b3a"><b>ホストの応答がありません</b><p class="note" style="color:#fff">ホストがページを開いているか確認して、つなぎ直してください。</p><div class="row2"><button data-a="rejoin">つなぎ直す</button><button data-a="leave">ホームへ</button></div></div>`);return}
+  if(lost&&mode==='online'){render1();if(!$('#lostb'))app.insertAdjacentHTML('afterbegin',role==='guest'?`<div class="panel" id="lostb" style="background:#ff4b3e;color:#fff;border-color:#1b1b3a"><b>${conn?'ホストの応答がありません':'通信が切れています'}</b><p class="note" style="color:#fff">${conn?'ホストがページを閉じたか、ホストの通信が切れています。ホストが戻ると自動で続きから遊べます。':'電波のいい場所で待つと、自動でつながります。'}</p><div class="row2"><button data-a="rejoin">つなぎ直す</button><button data-a="leave">ホームへ</button></div></div>`:`<div class="panel" id="lostb" style="background:#ff4b3e;color:#fff;border-color:#1b1b3a"><b>通信が切れています</b><p class="note" style="color:#fff">電波のいい場所で待つと、自動でつながって続きから遊べます。</p></div>`);return}
   render1();
 }
 function render1(){
@@ -621,6 +636,26 @@ function render0(){
   if(['pick','reveal','end'].includes(S.status))app.insertAdjacentHTML('beforeend',drawer());
 }
 
+
+function setupPanel(){
+  if(cfgUrl())return '';
+  const has=!!ls.get('kbr_fburl');
+  if(has&&!setupOpen)return `<div class="panel"><p style="margin:0"><b>オンライン対戦の準備：できています</b></p><p class="note">${setupOk&&setupMsg?esc(setupMsg):'あなたのFirebaseにつながる設定が入っています。'}</p><button data-a="setup" style="margin-top:8px">設定を見る・変える</button></div>`;
+  if(!has&&linkUrl&&!setupOpen)return `<div class="panel"><p style="margin:0"><b>自分がホストになりたいとき</b></p><p class="note">部屋を作るには、最初の1回だけ準備がいります。</p><button data-a="setup" style="margin-top:8px">準備のしかたを見る</button></div>`;
+  const rules=JSON.stringify({rules:{'.read':false,'.write':false,rooms:{'$code':{'.read':'$code.length === 4','.write':'$code.length === 4'}}}},null,2);
+  return `<div class="panel stack" id="setup"><h2>オンライン対戦の準備</h2>
+  <p class="note" style="margin:0">部屋を作る人（ホスト）だけ、最初の1回だけやればOKです。Googleの無料サービス「Firebase」に、ゲームの部屋の置き場所を作ります。5分くらいでできます。</p>
+  <ol class="rules" style="display:grid;gap:10px">
+    <li><a href="https://console.firebase.google.com" target="_blank" rel="noopener" style="color:inherit;font-weight:800">Firebaseを開く</a>（console.firebase.google.com）。Googleでログインして「プロジェクトを作成」→ 名前は kaburi など → Googleアナリティクスはオフ →「プロジェクトを作成」。</li>
+    <li>左のメニューの「構築」→「Realtime Database」→「データベースを作成」。場所は「シンガポール」→「テストモードで開始」→「有効にする」。</li>
+    <li>上の「ルール」タブを開いて、中身を全部消してから、下のルールを貼って「公開」。<br><button data-a="cprules" style="margin-top:6px">ルールをコピー</button><pre style="font-size:12px;background:#0003;border-radius:8px;padding:8px;margin:6px 0 0;white-space:pre-wrap">${esc(rules)}</pre></li>
+    <li>「データ」タブの上に出ているURL（https:// で始まり firebasedatabase.app で終わるもの）をコピーして、下に貼る →「つながるか試す」。</li>
+  </ol>
+  <input id="fburl" placeholder="https://〜.firebasedatabase.app" value="${esc(($('#fburl')||{}).value??(ls.get('kbr_fburl')||''))}" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button class="pri" data-a="fbtest" ${busy?'disabled':''} style="position:static;width:auto;margin:0">つながるか試す</button>
+  ${setupMsg?`<p class="${setupOk?'':'err'}" style="margin:0;font-weight:800">${esc(setupMsg)}</p>`:''}
+  </div>`;
+}
 function hotLobby(){
   const total=hotNames.length+S.bots.length;
   app.innerHTML=top(`<button data-a="leave">やめる</button>`)+`
@@ -654,23 +689,24 @@ function hotNext(){
 }
 function top(extra=''){return `<div class="top"><h1 class="logo">カブリ禁止</h1>${extra}</div>`}
 function home(){
-  const on=!!window.mqtt&&!busy,hc=(location.hash.match(/^#([A-Z0-9]{4})$/i)||[])[1]||'';
+  const on=fbReady()&&!busy,jon=joinReady()&&!busy,pn=$('#nm'),pj=$('#jc'),nmV=pn?pn.value:myName,hc=pj?pj.value:(HM[1]||''),fu=$('#fburl'),fuV=fu?fu.value:null;
   let sv=null;try{sv=JSON.parse(ls.get('kbr_host')||'null')}catch(e){}
   const canResume=sv&&sv.S&&Date.now()-sv.at<6*3600e3&&sv.S.status!=='lobby';
   app.innerHTML=top()+`
   <div class="hero"><p>場のカードから1枚えらぶ。<b>だれともかぶらなければ</b>そのカードがもらえる。</p></div>
   <div class="panel stack">
     <label for="nm"><b>あなたの名前</b></label>
-    <input id="nm" maxlength="10" value="${esc(myName)}" placeholder="例：たろう" autocomplete="nickname">
+    <input id="nm" maxlength="10" value="${esc(nmV)}" placeholder="例：たろう" autocomplete="nickname">
     ${msg?`<p class="err">${esc(msg)}</p>`:''}
   </div>
   <div class="panel stack">
     <h2>友だちと遊ぶ</h2>
     <button class="pri" data-a="create" ${on?'':'disabled'}>部屋を作って招待コードを出す</button>
-    <div class="row2"><input id="jc" maxlength="4" value="${esc(hc.toUpperCase())}" placeholder="招待コード（4文字）" autocapitalize="characters" style="text-transform:uppercase"><button data-a="join" ${on?'':'disabled'}>参加する</button></div>
+    <div class="row2"><input id="jc" maxlength="4" value="${esc(hc.toUpperCase())}" placeholder="招待コード（4文字）" autocapitalize="characters" style="text-transform:uppercase"><button data-a="join" ${jon?'':'disabled'}>参加する</button></div>
     ${canResume?`<button data-a="resume" ${on?'':'disabled'}>さっきの部屋（${esc(sv.code)}）をホストとして再開</button>`:''}
-    <p class="note">${window.mqtt?'ホストの画面が進行役です。ゲーム中、ホストはこのページを開いたままにしてください。':'通信の準備ができていません。ページを読み込み直してください。'}</p>
+    <p class="note">${fbReady()?'ホストの画面が進行役です。ゲーム中、ホストはこのページを開いたままにしてください。':linkUrl?'招待リンクから開いたので、名前を入れて「参加する」を押すだけでOKです。':'部屋を作るには、最初の1回だけ下の「オンライン対戦の準備」が必要です。参加する人は、ホストから届いた招待リンクを開くだけでOKです。'}</p>
   </div>
+  ${setupPanel()}
   <div class="panel stack"><h2>1台でみんなで遊ぶ</h2><p class="note" style="margin:0">スマホを順番に回して遊びます。通信なしで、どこでも遊べます。</p><button class="pri" data-a="hot" ${busy?'disabled':''}>1台で遊ぶ</button></div>
   <div class="panel stack"><h2>ひとりで練習</h2><button data-a="practice" ${busy?'disabled':''}>CPUと練習する</button></div>
   <div class="panel"><h2>ルール</h2><ul class="rules">
@@ -858,7 +894,7 @@ function game(){
 
 app.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const a=b.dataset.a,id=b.dataset.id;
-  if(a==='create')create();else if(a==='join')join();else if(a==='resume')resumeHost();else if(a==='quit'){if(b.dataset.ok){leave()}else{b.dataset.ok=1;b.textContent=role==='host'?'部屋を閉じる？':'本当にやめる？';setTimeout(()=>{if(b.isConnected){delete b.dataset.ok;b.textContent='やめる'}},3000)}}else if(a==='rejoin')join(true);else if(a==='share'){const u=location.origin+location.pathname+'#'+code,t='カブリ禁止で遊ぼう！ 招待コード '+code;if(navigator.share)navigator.share({title:'カブリ禁止',text:t,url:u}).catch(()=>{});else{try{navigator.clipboard.writeText(t+' '+u).then(()=>{b.textContent='リンクをコピーしました'})}catch(err){}}}else if(a==='practice')practice();else if(a==='hot'){mode='hot';role=null;code='1台';S=newRoom();S.host='__all';me='__all';hs=null;members=[];picksMap={};betsMap={};msg='';render()}else if(a==='hotadd'){hotReadNames();hotNames.push('プレイヤー'+(hotNames.length+1));render()}else if(a==='hotdel'){hotReadNames();hotNames.splice(+b.dataset.i,1);render()}else if(a==='hotstart'){hotReadNames();if(hotNames.some(n=>!n)){msg='名前を全部入れてください';render();return}if(new Set(hotNames).size!==hotNames.length){msg='同じ名前があります。少し変えてください';render();return}ls.set('kbr_hot',JSON.stringify(hotNames));members=hotNames.map((n,i)=>({id:'h'+i,name:n,at:i}));picksMap={};betsMap={};hs=null;start()}else if(a==='hotgo'){me=hs.queue[hs.idx];hs.cover=false;resetSel();render()}else if(a==='leave')leave();
+  if(a==='create')create();else if(a==='join')join();else if(a==='resume')resumeHost();else if(a==='quit'){if(b.dataset.ok){leave()}else{b.dataset.ok=1;b.textContent=role==='host'?'部屋を閉じる？':'本当にやめる？';setTimeout(()=>{if(b.isConnected){delete b.dataset.ok;b.textContent='やめる'}},3000)}}else if(a==='rejoin')join(true);else if(a==='share'){const u=location.origin+location.pathname+'#'+code+(fdbUrl&&fdbUrl!==cfgUrl()?'.'+fdbUrl.replace('https://',''):''),t='カブリ禁止で遊ぼう！ 招待コード '+code;if(navigator.share)navigator.share({title:'カブリ禁止',text:t,url:u}).catch(()=>{});else{try{navigator.clipboard.writeText(t+' '+u).then(()=>{b.textContent='リンクをコピーしました'})}catch(err){}}}else if(a==='practice')practice();else if(a==='setup'){setupOpen=true;render();setTimeout(()=>$('#setup')?.scrollIntoView({behavior:'smooth'}),50)}else if(a==='fbtest')fbTest();else if(a==='cprules'){const t=$('#setup pre')?.textContent||'';try{navigator.clipboard.writeText(t).then(()=>{b.textContent='コピーしました'},()=>{b.textContent='下の文字を長押しでコピー'})}catch(err){b.textContent='下の文字を長押しでコピー'}}else if(a==='hot'){mode='hot';role=null;code='1台';S=newRoom();S.host='__all';me='__all';hs=null;members=[];picksMap={};betsMap={};msg='';render()}else if(a==='hotadd'){hotReadNames();hotNames.push('プレイヤー'+(hotNames.length+1));render()}else if(a==='hotdel'){hotReadNames();hotNames.splice(+b.dataset.i,1);render()}else if(a==='hotstart'){hotReadNames();if(hotNames.some(n=>!n)){msg='名前を全部入れてください';render();return}if(new Set(hotNames).size!==hotNames.length){msg='同じ名前があります。少し変えてください';render();return}ls.set('kbr_hot',JSON.stringify(hotNames));members=hotNames.map((n,i)=>({id:'h'+i,name:n,at:i}));picksMap={};betsMap={};hs=null;start()}else if(a==='hotgo'){me=hs.queue[hs.idx];hs.cover=false;resetSel();render()}else if(a==='leave')leave();
   else if(a==='copy'){try{navigator.clipboard.writeText(code).then(()=>{b.textContent='コピーしました'},()=>{b.textContent='コード: '+code})}catch(err){b.textContent='コード: '+code}}
   else if(a==='addbot'){if(mode==='hot')hotReadNames();const used=S.bots.map(x=>x.name),n=BOTS.find(x=>!used.includes(x))||'CPU';upd(s=>s.bots.push({id:'b'+Date.now().toString(36),name:n,bot:true}))}
   else if(a==='rmbot')upd(s=>{s.bots=s.bots.filter(x=>x.id!==id)});
@@ -876,13 +912,13 @@ app.addEventListener('click',e=>{
   else if(a==='bet'){
     const pk={id:me,game:S.game,turn:S.turn,num:betAmt>0?betNum:0,amt:betAmt};
     betsMap[me]=pk;if(mode==='hot'){hotNext();return}render();
-    if(role==='guest'){if(!send({t:'bet',pk})){delete betsMap[me];render()}}else{if(role==='host')broadcast();hostCheck()}
+    if(mode==='online'){if(!send({t:'bet',pk})){delete betsMap[me];render()}}else hostCheck()
   }
   else if(a==='submit'){
     const c=S.cards.find(x=>x.id===sel);if(!c)return;
     const pk={id:me,game:S.game,turn:S.turn,card:c.id,skill:selSkill,target:selSkill&&SK[selSkill].tgt?selTarget:null};
     picksMap[me]=pk;if(mode==='hot'){hotNext();return}render();
-    if(role==='guest'){if(!send({t:'pick',pk})){delete picksMap[me];render()}}else{if(role==='host')broadcast();hostCheck()}
+    if(mode==='online'){if(!send({t:'pick',pk})){delete picksMap[me];render()}}else hostCheck()
   }
 });
 app.addEventListener('input',e=>{if(e.target.id==='bamt'){betAmt=+e.target.value;const v=$('#bv');if(v)v.textContent=betAmt;const bt=app.querySelector('[data-a=bet]');if(bt){bt.disabled=betAmt>0&&!betNum;bt.textContent=betAmt>0?(betNum?betNum+' に '+betAmt+'点 賭ける':'数字をえらんでください'):'賭けないで見る'}}});
