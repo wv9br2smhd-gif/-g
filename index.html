@@ -210,7 +210,7 @@ body.felt-on .log li{background:#ffffff18}
 body.felt-on .log li.clash{color:#ffb3ad}
 body.felt-on .side h3{color:#ffd23f}
 body.felt-on .pri{background:#ffd23f;color:#1b1b3a;border-color:#1b1b3a}
-body.felt-on button{border-color:#1b1b3a;box-shadow:0 4px 0 #0b1a55}
+body.felt-on button{border-color:#1b1b3a;box-shadow:0 4px 0 #0b1a55;color:#1b1b3a}
 body.felt-on .seg button{color:#1b1b3a}
 body.felt-on .seg button[aria-pressed=true]{background:#ffd23f;color:#1b1b3a}
 body.felt-on .note,body.felt-on .err{color:#fff}
@@ -263,6 +263,7 @@ const ri=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 let me=ls.get('kbr_id');if(!me){me='p'+Math.random().toString(36).slice(2,10);ls.set('kbr_id',me)}
 let myName=ls.get('kbr_name')||'';
+const realMe=me;let hs=null,hotNames=(()=>{try{const a=JSON.parse(ls.get('kbr_hot')||'null');if(Array.isArray(a)&&a.length>=2)return a.slice(0,8).map(x=>String(x).slice(0,10))}catch(e){}return['プレイヤー1','プレイヤー2','プレイヤー3']})();
 let lastStat='',lastDeal='',mode=null,code=null,S=null,members=[],picksMap={},betsMap={},unsubs=[];
 let sel=null,selSkill=null,selTarget=null,betNum=null,betAmt=0,resolving=null,msg='',busy=false,ro=null,drawnKey='',lastSig='',listOpen=false;
 const app=$('#app'),ov=$('#ov');
@@ -295,7 +296,7 @@ const SUIT={num:'♠︎',lo:'♦︎',hi:'♥︎',zero:'★',barrier:'★',vac:'�
 /* ---------- ルール ---------- */
 const allP=()=>S?S.players.concat(S.bots||[]):[];
 const nm=id=>(allP().find(p=>p.id===id)||members.find(p=>p.id===id)||{}).name||'？';
-const nmY=id=>id===me?'あなた':id==='__x'?'だれか':nm(id);
+const nmY=id=>id===me&&mode!=='hot'?'あなた':id==='__x'?'だれか':nm(id);
 const pcol=id=>COLORS[Math.max(0,S.players.findIndex(p=>p.id===id))%8];
 const val=(c,p)=>c.k==='num'?c.v:c.k==='one'?(p===c.who?c.a:c.b):c.k==='jack'?half():0;
 const kk=c=>c.k==='one'?(c.a<c.b?'lo':'hi'):c.k==='sk'?c.s:c.k;
@@ -525,6 +526,7 @@ function practice(){
   members=[{id:me,name:myName,at:0}];picksMap={};betsMap={};render();
 }
 function leave(quiet){
+  me=realMe;hs=null;
   const c=cli;clearInterval(pingT);clearInterval(watchT);
   if(c){if(role==='guest')pubJ(topU(),{t:'leave',from:me},{qos:0});
     if(role==='host'){pubJ(topS(),{t:'closed',at:Date.now()},{qos:1,retain:true});ls.set('kbr_host','')}
@@ -605,9 +607,50 @@ function render0(){
   document.body.classList.toggle('felt-on',!!(mode&&S&&S.status!=='lobby'));
   if(!mode)return home();
   if(!S){app.innerHTML=top()+'<p>部屋を読み込み中…</p>';return}
+  if(mode==='hot'){
+    if(S.status==='lobby'){me='__all';return hotLobby()}
+    if(S.status==='pick'||S.status==='bet'){
+      const key=S.game+':'+S.turn+':'+S.status;
+      if(!hs||hs.key!==key){hs={key,idx:0,cover:true,queue:S.players.filter(p=>!p.bot&&(S.status==='bet'||!isOff(p.id))).map(p=>p.id)};me='__all'}
+      if(hs.idx<hs.queue.length&&hs.cover){me='__all';return hotCover()}
+      if(hs.idx>=hs.queue.length)me='__all';
+    }else{me='__all';hs=null}
+  }
   if(S.status==='lobby')return lobby();
   effects();game();
   if(['pick','reveal','end'].includes(S.status))app.insertAdjacentHTML('beforeend',drawer());
+}
+
+function hotLobby(){
+  const total=hotNames.length+S.bots.length;
+  app.innerHTML=top(`<button data-a="leave">やめる</button>`)+`
+  <div class="panel"><h2>1台でみんなで遊ぶ</h2><p class="note" style="margin-top:0">スマホを順番に回して、1人ずつこっそりカードを選びます。通信は使いません。</p></div>
+  <div class="panel stack"><h2>参加する人（${total}人）</h2>
+    ${hotNames.map((n,i)=>`<div class="row2" style="flex-wrap:nowrap"><input id="hn${i}" data-hn="${i}" maxlength="10" value="${esc(n)}" placeholder="名前" style="flex:1 1 auto">${hotNames.length>2?`<button data-a="hotdel" data-i="${i}" aria-label="外す" style="flex:0 0 52px">×</button>`:''}</div>`).join('')}
+    <div class="row2">${total<8?'<button data-a="hotadd">人を追加</button><button data-a="addbot">CPUを追加</button>':''}</div>
+    ${S.bots.length?`<div class="chips">${S.bots.map(b=>`<span class="chip">CPU ${esc(b.name)}<button data-a="rmbot" data-id="${esc(b.id)}" aria-label="外す">×</button></span>`).join('')}</div>`:''}
+  </div>
+  <div class="panel"><h2>目標の点数</h2><div class="seg">${[20,30,50,80].map(v=>`<button data-a="target" data-v="${v}" aria-pressed="${S.target===v}">${v}点</button>`).join('')}</div>
+    <p class="note">一攫千金と掃除機の最大は、目標の半分（${Math.floor(S.target/2)}点）。</p></div>
+  ${msg?`<p class="err">${esc(msg)}</p>`:''}
+  <div class="act"><button class="pri" data-a="hotstart">${total}人でスタート（場に${total+1}枚）</button></div>`;
+}
+function hotReadNames(){app.querySelectorAll('[data-hn]').forEach(el=>{hotNames[+el.dataset.hn]=el.value.trim().slice(0,10)})}
+function hotCover(){
+  const id=hs.queue[hs.idx],p=S.players.find(x=>x.id===id),bet=S.status==='bet';
+  app.innerHTML=top(`<span class="pill">ターン${S.turn}・${hs.idx+1}/${hs.queue.length}人目</span><button data-a="quit" style="min-height:36px;padding:4px 12px">やめる</button>`)+`
+  <div class="panel win" style="padding:28px 18px">
+    <div class="av" style="--pc:${pcol(id)};width:84px;margin:0 auto 10px;font-size:36px">${esc([...p.name][0]||'？')}</div>
+    <p class="disp" style="font-size:clamp(30px,9vw,44px);margin:4px 0">${esc(p.name)}の番</p>
+    <p style="margin:8px 0 0;font-weight:800">${bet?'ルーレットに賭ける番です。':'カードを選ぶ番です。'}<br>スマホを${esc(p.name)}に渡してください。<br>ほかの人は画面を見ないでね。</p>
+  </div>
+  ${S.status==='pick'&&S.result===null&&hs.idx===0?'':''}
+  <div class="act"><button class="pri" data-a="hotgo">${esc(p.name)}が見る</button></div>`;
+}
+function hotNext(){
+  hs.idx++;hs.cover=true;me='__all';resetSel();
+  if(hs.idx>=hs.queue.length){hostCheck();}
+  render();
 }
 function top(extra=''){return `<div class="top"><h1 class="logo">カブリ禁止</h1>${extra}</div>`}
 function home(){
@@ -628,6 +671,7 @@ function home(){
     ${canResume?`<button data-a="resume" ${on?'':'disabled'}>さっきの部屋（${esc(sv.code)}）をホストとして再開</button>`:''}
     <p class="note">${window.mqtt?'ホストの画面が進行役です。ゲーム中、ホストはこのページを開いたままにしてください。':'通信の準備ができていません。ページを読み込み直してください。'}</p>
   </div>
+  <div class="panel stack"><h2>1台でみんなで遊ぶ</h2><p class="note" style="margin:0">スマホを順番に回して遊びます。通信なしで、どこでも遊べます。</p><button class="pri" data-a="hot" ${busy?'disabled':''}>1台で遊ぶ</button></div>
   <div class="panel stack"><h2>ひとりで練習</h2><button data-a="practice" ${busy?'disabled':''}>CPUと練習する</button></div>
   <div class="panel"><h2>ルール</h2><ul class="rules">
     <li>毎ターン、場に<b>人数＋1枚</b>の新しいカードが出る。全員が同時に1枚えらぶ。かぶったらだれも取れない。</li>
@@ -780,7 +824,7 @@ function betScreen(){
 function game(){
   const dk=S.game+':'+S.turn,sk=dk+':'+S.status,anim=S.status==='pick'&&dk!==lastDeal?' anim':'',drawA=sk!==lastStat;lastDeal=dk;lastStat=sk;
   const host=S.host===me,inGame=S.players.some(p=>p.id===me);
-  const head=top(`<span class="pill">${mode==='local'?'練習':'部屋 '+esc(code)}・ターン${S.turn}・目標${S.target}</span><button data-a="quit" style="min-height:36px;padding:4px 12px">やめる</button>`);
+  const head=top(`<span class="pill">${mode==='local'?'練習':mode==='hot'?'1台で遊ぶ':'部屋 '+esc(code)}・ターン${S.turn}・目標${S.target}</span><button data-a="quit" style="min-height:36px;padding:4px 12px">やめる</button>`);
   if(S.status==='bet'){app.innerHTML=head+`<div class="stage"><div>`+table('reveal','',drawA)+`</div></div>`+betScreen();after();return}
   if(S.status==='end'){
     const w=S.winners.map(nmY).join('・');
@@ -814,11 +858,11 @@ function game(){
 
 app.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const a=b.dataset.a,id=b.dataset.id;
-  if(a==='create')create();else if(a==='join')join();else if(a==='resume')resumeHost();else if(a==='quit'){if(b.dataset.ok){leave()}else{b.dataset.ok=1;b.textContent=role==='host'?'部屋を閉じる？':'本当にやめる？';setTimeout(()=>{if(b.isConnected){delete b.dataset.ok;b.textContent='やめる'}},3000)}}else if(a==='rejoin')join(true);else if(a==='share'){const u=location.origin+location.pathname+'#'+code,t='カブリ禁止で遊ぼう！ 招待コード '+code;if(navigator.share)navigator.share({title:'カブリ禁止',text:t,url:u}).catch(()=>{});else{try{navigator.clipboard.writeText(t+' '+u).then(()=>{b.textContent='リンクをコピーしました'})}catch(err){}}}else if(a==='practice')practice();else if(a==='leave')leave();
+  if(a==='create')create();else if(a==='join')join();else if(a==='resume')resumeHost();else if(a==='quit'){if(b.dataset.ok){leave()}else{b.dataset.ok=1;b.textContent=role==='host'?'部屋を閉じる？':'本当にやめる？';setTimeout(()=>{if(b.isConnected){delete b.dataset.ok;b.textContent='やめる'}},3000)}}else if(a==='rejoin')join(true);else if(a==='share'){const u=location.origin+location.pathname+'#'+code,t='カブリ禁止で遊ぼう！ 招待コード '+code;if(navigator.share)navigator.share({title:'カブリ禁止',text:t,url:u}).catch(()=>{});else{try{navigator.clipboard.writeText(t+' '+u).then(()=>{b.textContent='リンクをコピーしました'})}catch(err){}}}else if(a==='practice')practice();else if(a==='hot'){mode='hot';role=null;code='1台';S=newRoom();S.host='__all';me='__all';hs=null;members=[];picksMap={};betsMap={};msg='';render()}else if(a==='hotadd'){hotReadNames();hotNames.push('プレイヤー'+(hotNames.length+1));render()}else if(a==='hotdel'){hotReadNames();hotNames.splice(+b.dataset.i,1);render()}else if(a==='hotstart'){hotReadNames();if(hotNames.some(n=>!n)){msg='名前を全部入れてください';render();return}if(new Set(hotNames).size!==hotNames.length){msg='同じ名前があります。少し変えてください';render();return}ls.set('kbr_hot',JSON.stringify(hotNames));members=hotNames.map((n,i)=>({id:'h'+i,name:n,at:i}));picksMap={};betsMap={};hs=null;start()}else if(a==='hotgo'){me=hs.queue[hs.idx];hs.cover=false;resetSel();render()}else if(a==='leave')leave();
   else if(a==='copy'){try{navigator.clipboard.writeText(code).then(()=>{b.textContent='コピーしました'},()=>{b.textContent='コード: '+code})}catch(err){b.textContent='コード: '+code}}
-  else if(a==='addbot'){const used=S.bots.map(x=>x.name),n=BOTS.find(x=>!used.includes(x))||'CPU';upd(s=>s.bots.push({id:'b'+Date.now().toString(36),name:n,bot:true}))}
+  else if(a==='addbot'){if(mode==='hot')hotReadNames();const used=S.bots.map(x=>x.name),n=BOTS.find(x=>!used.includes(x))||'CPU';upd(s=>s.bots.push({id:'b'+Date.now().toString(36),name:n,bot:true}))}
   else if(a==='rmbot')upd(s=>{s.bots=s.bots.filter(x=>x.id!==id)});
-  else if(a==='target')upd(s=>{s.target=+b.dataset.v});
+  else if(a==='target'){if(mode==='hot')hotReadNames()}if(a==='target')upd(s=>{s.target=+b.dataset.v});
   else if(a==='start')start();else if(a==='next')next();
   else if(a==='again')upd(s=>{s.status='lobby';s.result=null;s.winners=null});
   else if(a==='force')hostCheck(true);
@@ -831,13 +875,13 @@ app.addEventListener('click',e=>{
   else if(a==='bq'){betAmt=+b.dataset.v;render()}
   else if(a==='bet'){
     const pk={id:me,game:S.game,turn:S.turn,num:betAmt>0?betNum:0,amt:betAmt};
-    betsMap[me]=pk;render();
+    betsMap[me]=pk;if(mode==='hot'){hotNext();return}render();
     if(role==='guest'){if(!send({t:'bet',pk})){delete betsMap[me];render()}}else{if(role==='host')broadcast();hostCheck()}
   }
   else if(a==='submit'){
     const c=S.cards.find(x=>x.id===sel);if(!c)return;
     const pk={id:me,game:S.game,turn:S.turn,card:c.id,skill:selSkill,target:selSkill&&SK[selSkill].tgt?selTarget:null};
-    picksMap[me]=pk;render();
+    picksMap[me]=pk;if(mode==='hot'){hotNext();return}render();
     if(role==='guest'){if(!send({t:'pick',pk})){delete picksMap[me];render()}}else{if(role==='host')broadcast();hostCheck()}
   }
 });
