@@ -253,7 +253,7 @@ html{overflow-x:clip}
 </div>
 
 <div id="ov" role="dialog" aria-live="polite"></div>
-<script src="peerjs.min.js"></script>
+<script src="mqtt.min.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -387,15 +387,23 @@ function finish(s){
   return s;
 }
 
-/* ---------- 同期（P2P：ホストの端末が中継） ---------- */
-const PEER_OPTS=window.__PEER_OPTS||{debug:0};
-const PFX='kaburi-game-v1-';
-let peer=null,hostConn=null,conns={},role=null,lost=false;
-function netMsg(e){const t=e&&e.type;return t==='browser-incompatible'?'このブラウザは対戦に対応していません。SafariかChromeの新しいものを使ってください':'接続サーバーにつながりませんでした。通信環境を確認して、もう一度試してください'}
-function newPeer(id){return new Promise((res,rej)=>{let p;try{p=id?new Peer(id,PEER_OPTS):new Peer(PEER_OPTS)}catch(e){rej(e);return}
-  const t=setTimeout(()=>{try{p.destroy()}catch(e){}rej({type:'network'})},15000);
-  const h=e=>{clearTimeout(t);p.off('error',h);try{p.destroy()}catch(x){}rej(e)};
-  p.on('open',()=>{clearTimeout(t);p.off('error',h);res(p)});p.on('error',h)})}
+/* ---------- 同期（中継サーバー経由：ホストの端末が進行役） ---------- */
+const BROKERS=window.__BROKERS||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const TP='kaburi-g7q2/';
+let cli=null,brokerI=0,role=null,lost=false,hostSeen=0,pingT=null,watchT=null;
+const topS=c=>TP+(c||code)+'/s',topU=c=>TP+(c||code)+'/u',topP=c=>TP+(c||code)+'/p',topD=(id,c)=>TP+(c||code)+'/d/'+id;
+function netMsg(){return '中継サーバーにつながりませんでした。通信環境を確認して、もう一度試してください'}
+function connectBroker(i,will){return new Promise((res,rej)=>{
+  let c;try{c=mqtt.connect(BROKERS[i],{clientId:'kb_'+me.slice(1,9)+'_'+Math.random().toString(36).slice(2,7),clean:true,connectTimeout:8000,reconnectPeriod:2500,keepalive:30,will})}catch(e){rej(e);return}
+  const t=setTimeout(()=>{try{c.end(true)}catch(e){}rej(new Error('timeout'))},10000);
+  c.once('connect',()=>{clearTimeout(t);res(c)});c.on('error',()=>{});
+})}
+function waitRetained(c,topic,ms){return new Promise(res=>{
+  let done=false;const fin=m=>{if(done)return;done=true;c.removeListener('message',h);res(m)};
+  const h=(t,p)=>{if(t!==topic)return;let m=null;try{m=JSON.parse(p.toString())}catch(e){}fin(m)};
+  c.on('message',h);c.subscribe(topic,{qos:1});setTimeout(()=>fin(null),ms);
+})}
+const pubJ=(t,m,opt)=>{try{cli&&cli.publish(t,JSON.stringify(m),opt||{qos:1})}catch(e){}};
 function commit(st){
   if(mode==='online'&&role!=='host')return;
   const pv=S&&S.game+':'+S.turn+S.status;S=st;if(pv!==S.game+':'+S.turn+S.status)resetSel();
@@ -413,101 +421,122 @@ function newRoom(){return{status:'lobby',host:me,target:30,turn:0,game:0,bots:[]
 function resetSel(){sel=null;selSkill=null;selTarget=null;betNum=null;betAmt=0}
 function genCode(){const a='ACDEFGHJKLMNPQRTUVWXY34679';let c='';for(let i=0;i<4;i++)c+=a[ri(0,a.length-1)];return c}
 const pub=map=>{const o={};for(const k in map){const x=map[k];o[k]={id:x.id,game:x.game,turn:x.turn}}return o};
-function saveHost(){if(role==='host'&&S)ls.set('kbr_host',JSON.stringify({code,S,members,at:Date.now()}))}
+function saveHost(){if(role==='host'&&S)ls.set('kbr_host',JSON.stringify({code,S,members,b:brokerI,at:Date.now()}))}
 function broadcast(){
   if(role!=='host')return;
-  const m={t:'state',S,members,picks:pub(picksMap),bets:pub(betsMap)};
-  Object.values(conns).forEach(c=>{try{if(c.open)c.send(m)}catch(e){}});
+  pubJ(topS(),{t:'state',at:Date.now(),S,members,picks:pub(picksMap),bets:pub(betsMap)},{qos:1,retain:true});
   saveHost();
 }
-function hostSetup(){
-  peer.on('connection',c=>{
-    c.on('data',m=>onHostMsg(c,m));
-    c.on('close',()=>{const id=c._kid;if(id&&conns[id]===c){delete conns[id];if(S&&S.status==='lobby')members=members.filter(x=>x.id!==id);broadcast();render()}});
-  });
-  peer.on('disconnected',()=>{setTimeout(()=>{try{if(peer&&peer.disconnected&&!peer.destroyed)peer.reconnect()}catch(e){}},1500)});
-  peer.on('error',()=>{});
+async function anyBroker(first,will){
+  const order=[first,...BROKERS.map((_,i)=>i).filter(i=>i!==first)];
+  for(const i of order){try{const c=await connectBroker(i,will);return{c,i}}catch(e){}}
+  return null;
 }
-function onHostMsg(c,m){
+function hostWire(){
+  cli.subscribe(topU(),{qos:1});
+  cli.on('message',(t,p)=>{if(t!==topU())return;let m=null;try{m=JSON.parse(p.toString())}catch(e){}if(m)onHostMsg(m)});
+  cli.on('connect',()=>{cli.subscribe(topU(),{qos:1});broadcast()});
+  clearInterval(pingT);pingT=setInterval(()=>pubJ(topP(),{t:'ping',at:Date.now()},{qos:0}),8000);
+  pubJ(topP(),{t:'ping',at:Date.now()},{qos:0});
+}
+function onHostMsg(m){
   if(!m||typeof m!=='object'||!S)return;
+  const id=String(m.from||'').slice(0,40);if(!id||id===me)return;
   if(m.t==='join'){
-    const id=String(m.id||'').slice(0,40),name=String(m.name||'').trim().slice(0,10)||'ゲスト';if(!id||id===me)return;
+    const name=String(m.name||'').trim().slice(0,10)||'ゲスト';
     const known=S.players.some(p=>p.id===id)||members.some(x=>x.id===id);
-    if(S.status!=='lobby'&&!S.players.some(p=>p.id===id)){c.send({t:'reject',msg:'この部屋のゲームはもう始まっています'});setTimeout(()=>c.close(),800);return}
-    if(!known&&members.length+S.bots.length>=8){c.send({t:'reject',msg:'この部屋は満員です（8人まで）'});setTimeout(()=>c.close(),800);return}
-    c._kid=id;if(conns[id]&&conns[id]!==c){try{conns[id].close()}catch(e){}}conns[id]=c;
+    if(S.status!=='lobby'&&!S.players.some(p=>p.id===id)){pubJ(topD(id),{t:'reject',msg:'この部屋のゲームはもう始まっています'});return}
+    if(!known&&members.length+S.bots.length>=8){pubJ(topD(id),{t:'reject',msg:'この部屋は満員です（8人まで）'});return}
     const ex=members.find(x=>x.id===id);if(ex)ex.name=name;else if(S.status==='lobby')members.push({id,name,at:Date.now()});
     broadcast();render();return;
   }
-  const id=c._kid;if(!id||conns[id]!==c)return;
+  if(!members.some(x=>x.id===id)&&!S.players.some(p=>p.id===id))return;
   const pk=m.pk||{};
   if(m.t==='pick'&&S.status==='pick'&&+pk.game===S.game&&+pk.turn===S.turn){picksMap[id]={id,game:S.game,turn:S.turn,card:String(pk.card),skill:pk.skill?String(pk.skill):null,target:pk.target?String(pk.target):null};broadcast();render();hostCheck()}
   else if(m.t==='bet'&&S.status==='bet'&&+pk.game===S.game&&+pk.turn===S.turn){betsMap[id]={id,game:S.game,turn:S.turn,num:(+pk.num|0),amt:(+pk.amt|0)};broadcast();render();hostCheck()}
-  else if(m.t==='leave'){if(S.status==='lobby')members=members.filter(x=>x.id!==id);delete conns[id];broadcast();render()}
+  else if(m.t==='leave'&&S.status==='lobby'){members=members.filter(x=>x.id!==id);broadcast();render()}
 }
 async function create(){
-  if(!saveName())return;if(!window.Peer){msg='通信の準備ができていません。ページを読み込み直してください';render();return}
-  busy=true;render();
-  for(let i=0;i<6&&!peer;i++){code=genCode();try{peer=await newPeer(PFX+code)}catch(e){peer=null;if(e.type!=='unavailable-id'){msg=netMsg(e);busy=false;render();return}}}
-  if(!peer){msg='部屋を作れませんでした。もう一度試してください';busy=false;render();return}
-  role='host';mode='online';S=newRoom();members=[{id:me,name:myName,at:Date.now()}];picksMap={};betsMap={};conns={};
-  hostSetup();busy=false;msg='';saveHost();location.hash=code;render();
+  if(!saveName())return;if(!window.mqtt){msg='通信の準備ができていません。ページを読み込み直してください';render();return}
+  busy=true;msg='中継サーバーにつないでいます…';render();
+  const r=await anyBroker(0);if(!r){msg=netMsg();busy=false;render();return}
+  cli=r.c;brokerI=r.i;
+  code=null;
+  for(let i=0;i<6;i++){const c=genCode(),ex=await waitRetained(cli,topS(c),1500);cli.unsubscribe(topS(c));if(!ex||ex.t!=='state'||Date.now()-(ex.at||0)>6*3600e3){code=c;break}}
+  if(!code){msg='部屋を作れませんでした。もう一度試してください';busy=false;try{cli.end(true)}catch(e){}cli=null;render();return}
+  role='host';mode='online';S=newRoom();members=[{id:me,name:myName,at:Date.now()}];picksMap={};betsMap={};resolving=null;
+  hostWire();broadcast();busy=false;msg='';location.hash=code;render();
 }
 async function resumeHost(){
   let sv;try{sv=JSON.parse(ls.get('kbr_host')||'null')}catch(e){}
   if(!sv||!sv.S){msg='再開できる部屋がありません';render();return}
   busy=true;msg='部屋を開き直しています…';render();
-  for(let i=0;i<8&&!peer;i++){try{peer=await newPeer(PFX+sv.code)}catch(e){peer=null;if(e.type!=='unavailable-id'){msg=netMsg(e);busy=false;render();return}await wait(2500)}}
-  if(!peer){msg='前の部屋を開き直せませんでした。少し待ってからもう一度試してください';busy=false;render();return}
-  code=sv.code;S=sv.S;members=sv.members||[];role='host';mode='online';picksMap={};betsMap={};conns={};resolving=null;
+  const r=await anyBroker(sv.b|0);if(!r){msg=netMsg();busy=false;render();return}
+  cli=r.c;brokerI=r.i;code=sv.code;S=sv.S;members=sv.members||[];role='host';mode='online';picksMap={};betsMap={};resolving=null;
   if(S.status==='lobby')members=members.filter(x=>x.id===me);
-  hostSetup();busy=false;msg='';location.hash=code;render();
+  hostWire();broadcast();busy=false;msg='';location.hash=code;render();
 }
 async function join(rejoin){
-  if(!rejoin&&!saveName())return;if(!window.Peer){msg='通信の準備ができていません。ページを読み込み直してください';render();return}
+  if(!rejoin&&!saveName())return;if(!window.mqtt){msg='通信の準備ができていません。ページを読み込み直してください';render();return}
   const c=rejoin?code:(($('#jc')||{}).value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   if(!c||c.length!==4){msg='招待コードは4文字です';render();return}
-  busy=true;msg=rejoin?'つなぎ直しています…':'';render();
-  try{if(!peer||peer.destroyed||peer.disconnected){try{peer&&peer.destroy()}catch(e){}peer=await newPeer()}}catch(e){peer=null;msg=netMsg(e);busy=false;render();return}
-  code=c;role='guest';
-  const conn=peer.connect(PFX+c,{reliable:true});let ok=false;
-  const fail=t=>{if(ok)return;ok=true;clearTimeout(tm);try{conn.close()}catch(e){}msg=t;busy=false;if(!rejoin){role=null;mode=null}render()};
-  const tm=setTimeout(()=>fail('部屋につながりませんでした。招待コードとホストの画面を確認してください'),15000);
-  peer.on('error',e=>{if(e.type==='peer-unavailable')fail(rejoin?'ホストが見つかりません。ホストが画面を開いているか確認してください':'その招待コードの部屋はありません')});
-  conn.on('open',()=>{if(ok)return;ok=true;clearTimeout(tm);hostConn=conn;lost=false;mode='online';busy=false;msg='';conn.send({t:'join',id:me,name:myName});location.hash=c;render()});
-  conn.on('data',m=>onGuestMsg(m));
-  conn.on('close',()=>{if(hostConn===conn){hostConn=null;if(mode==='online'){lost=true;render()}}});
+  busy=true;msg=rejoin?'つなぎ直しています…':'部屋をさがしています…';render();
+  try{cli&&cli.end(true)}catch(e){}cli=null;
+  const will={topic:topU(c),payload:JSON.stringify({t:'leave',from:me}),qos:0,retain:false};
+  const order=[rejoin?brokerI:0,...BROKERS.map((_,i)=>i).filter(i=>i!==(rejoin?brokerI:0))];
+  let st=null,connected=false;
+  for(const i of order){
+    let k;try{k=await connectBroker(i,will)}catch(e){continue}
+    connected=true;const m=await waitRetained(k,topS(c),3500);
+    if(m&&m.t==='state'){cli=k;brokerI=i;st=m;break}
+    if(m&&m.t==='closed'){try{k.end(true)}catch(e){}busy=false;msg='その部屋はもう閉じられています';render();return}
+    try{k.end(true)}catch(e){}
+  }
+  if(!cli){busy=false;msg=connected?'その招待コードの部屋はありません':netMsg();render();return}
+  code=c;role='guest';mode='online';
+  cli.subscribe([topP(),topD(me)],{qos:1});
+  cli.on('message',(t,p)=>{let m=null;try{m=JSON.parse(p.toString())}catch(e){}if(!m)return;
+    if(t===topP()){hostSeen=Date.now();if(lost){lost=false;render()}}
+    else if(t===topS()||t===topD(me))onGuestMsg(m)});
+  cli.on('connect',()=>{pubJ(topU(),{t:'join',from:me,name:myName})});
+  hostSeen=Date.now();clearInterval(watchT);
+  watchT=setInterval(()=>{if(role!=='guest')return;const l=Date.now()-hostSeen>30000||!cli.connected;if(l!==lost){lost=l;render()}},4000);
+  onGuestMsg(st);
+  pubJ(topU(),{t:'join',from:me,name:myName});
+  busy=false;msg='';lost=false;location.hash=c;render();
 }
 function onGuestMsg(m){
   if(!m||typeof m!=='object')return;
-  if(m.t==='reject'){const t=m.msg;leave(true);msg=t;render();return}
+  if(m.t==='reject'||m.t==='closed'){const t=m.t==='closed'?'ホストが部屋を閉じました':m.msg;leave(true);msg=t;render();return}
   if(m.t==='state'&&m.S){
     const prev=S&&S.game+':'+S.turn+S.status,myP=picksMap[me],myB=betsMap[me];
     S=m.S;members=m.members||[];picksMap=m.picks||{};betsMap=m.bets||{};
     if(myP&&picksMap[me]&&picksMap[me].game===myP.game&&picksMap[me].turn===myP.turn)picksMap[me]=myP;
     if(myB&&betsMap[me]&&betsMap[me].game===myB.game&&betsMap[me].turn===myB.turn)betsMap[me]=myB;
     if(prev!==S.game+':'+S.turn+S.status)resetSel();
-    lost=false;render();
+    if(m.at)hostSeen=Math.max(hostSeen,Math.min(Date.now(),m.at));
+    render();
   }
 }
-function send(m){if(hostConn&&hostConn.open){try{hostConn.send(m);return true}catch(e){}}lost=true;render();return false}
+function send(m){if(cli&&cli.connected){pubJ(topU(),{...m,from:me});return true}lost=true;render();return false}
 function practice(){
   if(!saveName())return;
   mode='local';role=null;code='練習';S=newRoom();S.bots=[{id:'b0',name:BOTS[0],bot:true},{id:'b1',name:BOTS[1],bot:true}];
   members=[{id:me,name:myName,at:0}];picksMap={};betsMap={};render();
 }
 function leave(quiet){
-  if(role==='guest'&&hostConn){try{hostConn.send({t:'leave'})}catch(e){}}
-  setTimeout(()=>{try{hostConn&&hostConn.close()}catch(e){}hostConn=null;if(role!=='host'){}},100);
-  if(role==='host'){Object.values(conns).forEach(c=>{try{c.send({t:'reject',msg:'ホストが部屋を閉じました'})}catch(e){}});ls.set('kbr_host','');setTimeout(()=>{try{peer&&peer.destroy()}catch(e){}peer=null},400)}
-  conns={};role=null;mode=null;S=null;code=null;members=[];picksMap={};betsMap={};lost=false;resetSel();
+  const c=cli;clearInterval(pingT);clearInterval(watchT);
+  if(c){if(role==='guest')pubJ(topU(),{t:'leave',from:me},{qos:0});
+    if(role==='host'){pubJ(topS(),{t:'closed',at:Date.now()},{qos:1,retain:true});ls.set('kbr_host','')}
+    setTimeout(()=>{try{c.end()}catch(e){}},600)}
+  cli=null;role=null;mode=null;S=null;code=null;members=[];picksMap={};betsMap={};lost=false;resetSel();
   try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
   if(!quiet)msg='';render();
 }
 document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState!=='visible')return;
-  if(role==='host'&&peer&&peer.disconnected&&!peer.destroyed){try{peer.reconnect()}catch(e){}}
-  if(role==='guest'&&(!hostConn||!hostConn.open)){lost=true;render()}
+  if(document.visibilityState!=='visible'||!cli)return;
+  if(!cli.connected){try{cli.reconnect()}catch(e){}}
+  if(role==='host')broadcast();
 });
 function saveName(){const v=($('#nm')?.value||'').trim().slice(0,10);if(!v){msg='名前を入れてください';render();return false}myName=v;ls.set('kbr_name',v);msg='';return true}
 
@@ -564,7 +593,7 @@ function effects(){
 
 /* ---------- 画面 ---------- */
 function render(){
-  if(lost&&role==='guest'&&mode==='online'){render1();if(!$('#lostb'))app.insertAdjacentHTML('afterbegin',`<div class="panel" id="lostb" style="background:#ff4b3e;color:#fff;border-color:#1b1b3a"><b>ホストとの接続が切れました</b><p class="note" style="color:#fff">ホストがページを開いているか確認して、つなぎ直してください。</p><div class="row2"><button data-a="rejoin">つなぎ直す</button><button data-a="leave">ホームへ</button></div></div>`);return}
+  if(lost&&role==='guest'&&mode==='online'){render1();if(!$('#lostb'))app.insertAdjacentHTML('afterbegin',`<div class="panel" id="lostb" style="background:#ff4b3e;color:#fff;border-color:#1b1b3a"><b>ホストの応答がありません</b><p class="note" style="color:#fff">ホストがページを開いているか確認して、つなぎ直してください。</p><div class="row2"><button data-a="rejoin">つなぎ直す</button><button data-a="leave">ホームへ</button></div></div>`);return}
   render1();
 }
 function render1(){
@@ -582,7 +611,7 @@ function render0(){
 }
 function top(extra=''){return `<div class="top"><h1 class="logo">カブリ禁止</h1>${extra}</div>`}
 function home(){
-  const on=!!window.Peer&&!busy,hc=(location.hash.match(/^#([A-Z0-9]{4})$/i)||[])[1]||'';
+  const on=!!window.mqtt&&!busy,hc=(location.hash.match(/^#([A-Z0-9]{4})$/i)||[])[1]||'';
   let sv=null;try{sv=JSON.parse(ls.get('kbr_host')||'null')}catch(e){}
   const canResume=sv&&sv.S&&Date.now()-sv.at<6*3600e3&&sv.S.status!=='lobby';
   app.innerHTML=top()+`
@@ -597,7 +626,7 @@ function home(){
     <button class="pri" data-a="create" ${on?'':'disabled'}>部屋を作って招待コードを出す</button>
     <div class="row2"><input id="jc" maxlength="4" value="${esc(hc.toUpperCase())}" placeholder="招待コード（4文字）" autocapitalize="characters" style="text-transform:uppercase"><button data-a="join" ${on?'':'disabled'}>参加する</button></div>
     ${canResume?`<button data-a="resume" ${on?'':'disabled'}>さっきの部屋（${esc(sv.code)}）をホストとして再開</button>`:''}
-    <p class="note">${window.Peer?'ホストの画面が中継役です。ゲーム中、ホストはこのページを開いたままにしてください。':'通信の準備ができていません。ページを読み込み直してください。'}</p>
+    <p class="note">${window.mqtt?'ホストの画面が進行役です。ゲーム中、ホストはこのページを開いたままにしてください。':'通信の準備ができていません。ページを読み込み直してください。'}</p>
   </div>
   <div class="panel stack"><h2>ひとりで練習</h2><button data-a="practice" ${busy?'disabled':''}>CPUと練習する</button></div>
   <div class="panel"><h2>ルール</h2><ul class="rules">
@@ -617,7 +646,7 @@ function lobby(){
   app.innerHTML=top(`<button data-a="leave">やめる</button>`)+`
   ${local?'':`<div class="panel"><p style="margin:0"><b>招待コード</b></p><div class="code">${esc(code)}</div>
     <div class="row2"><button class="pri" data-a="share">招待リンクを送る</button><button data-a="copy">コードをコピー</button></div>
-    <p class="note">リンクを開くとコードが入った状態になります。${S.host===me?'ホストのあなたが中継役なので、ゲーム中はこのページを開いたままにしてください。':''}</p></div>`}
+    <p class="note">リンクを開くとコードが入った状態になります。${S.host===me?'ホストのあなたが進行役なので、ゲーム中はこのページを開いたままにしてください。':''}</p></div>`}
   <div class="panel"><h2>参加者 ${total}人</h2><div class="chips">${list}</div>
     ${host&&total<8?`<button data-a="addbot">CPUを追加</button>`:''}</div>
   <div class="panel"><h2>目標の点数</h2>

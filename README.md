@@ -4,9 +4,9 @@
 
 - 遊ぶ: GitHub Pages で公開したURLを開く
 - ホストが「部屋を作って招待コードを出す」→ 招待リンクかコードを送る
-- アカウント登録は不要。ホストの画面が中継役になるので、ゲーム中はホストがページを開いたままにする
+- アカウント登録は不要。やりとりは無料の公開中継サーバー（MQTT）を通る。ホストの画面が進行役なので、ゲーム中はホストがページを開いたままにする
 
 ## ファイル
 
 - `index.html` … ゲーム本体
-- `peerjs.min.js` … 端末どうしをつなぐ通信ライブラリ [PeerJS](https://peerjs.com/)（MITライセンス、`LICENSE-peerjs`）
+- `mqtt.min.js` … 中継サーバーとやりとりする通信ライブラリ [MQTT.js](https://github.com/mqttjs/MQTT.js)（MITライセンス、`LICENSE-mqtt`）
