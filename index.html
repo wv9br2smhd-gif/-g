@@ -321,7 +321,7 @@ function deal(s){
     if(x<.22)cards.push({id,k:'sk',s:pool[ri(0,pool.length-1)]});
     else if(x<.27&&!j){j=1;cards.push({id,k:'jack'})}
     else if(x<.33&&!r){r=1;cards.push({id,k:'roul'})}
-    else if(x<.37&&!g){g=1;cards.push({id,k:'goal'})}
+    else if(x<.37&&!g&&!s.goalDealt){g=1;s.goalDealt=true;cards.push({id,k:'goal'})}
     else if(x<.49)cards.push({id,k:'one',who,a:ri(8,10),b:ri(1,2)});
     else cards.push({id,k:'num',v:ri(1,10)});
   }
@@ -588,7 +588,7 @@ function upd(f){const s=JSON.parse(JSON.stringify(S));f(s);commit(s)}
 function start(){
   const ps=members.map(m=>({id:m.id,name:m.name})).concat(S.bots);
   if(ps.length<2){msg='2人以上で始められます';render();return}
-  msg='';upd(s=>{s.players=ps;s.game++;s.turn=1;s.scores={};s.hands={};s.frozen={};ps.forEach(p=>{s.scores[p.id]=0;s.hands[p.id]=blankHand()});s.result=null;s.winners=null;s.status='pick';deal(s)});
+  msg='';upd(s=>{s.players=ps;s.game++;s.turn=1;s.scores={};s.hands={};s.frozen={};ps.forEach(p=>{s.scores[p.id]=0;s.hands[p.id]=blankHand()});s.result=null;s.winners=null;s.goalDealt=false;s.status='pick';deal(s)});
 }
 function next(){upd(s=>{s.turn++;s.status='pick';s.result=null;deal(s)})}
 
@@ -739,7 +739,7 @@ function home(){
     <li>毎ターン、場に<b>人数＋1枚</b>の新しいカードが出る。全員が同時に1枚えらぶ。かぶったらだれも取れない。</li>
     <li><b>数字</b>：1〜10点。<b>ひとりだけ高い</b>：名前の人だけ高い点、ほかの人は低い点。</li>
     <li><b>スキルカード</b>：取ると自分のスキル一覧に入る。次からカードを選ぶときに1枚使え、カードを取る前に発動する。<br>ゼロ（相手を0点に。取った次のターンしか使えない）・掃除機（相手から最大で目標の半分を吸い取る）・一回休み（相手を次のターン休ませる）・スキル奪い（相手のスキルを1枚奪う）・強奪（2人でかぶったら奪い取る）・バリア貫通（攻撃と一緒に使うとバリアを無視）・バリア（攻撃を自動で1回防ぐ）。</li>
-    <li><b>ゴール+10</b>：取った人がいると、みんなの目標の点数が10点ふえる。</li>
+    <li><b>ゴール+10</b>：取った人がいると、みんなの目標の点数が10点ふえる。1ゲームに1回だけ出る。</li>
     <li><b>一攫千金</b>：目標の半分の点がもらえる。かぶった人は0点になり、次のターンおやすみ。</li>
     <li><b>ルーレット</b>：ちょうど2人が選ぶとルーレット開始。全員が1〜10の数字に自分の点を賭けられる。当たりは5倍、はずれは賭けた点を失う。</li>
     <li>だれかが目標の点に届いたら終了。いちばん高い人の勝ち。</li>
@@ -804,7 +804,7 @@ function drawer(){
       ['pierce',{k:'sk',s:'pierce'},'バリア貫通','取ると手札に入る。ゼロ・掃除機・一回休み・スキル奪いと一緒に使うと、相手のバリアを無視できる。相手がバリアを持っていたときだけ減る。'],
       ['barrier',{k:'sk',s:'barrier'},'バリア','取ると手札に入る。持っているだけで、ゼロ・掃除機・一回休み・スキル奪いを自動で1回防ぐ。']]],
     ['スペシャルカード',[['jack',{k:'jack'},'一攫千金','かぶらなければ＋'+H+'点（目標の半分）。かぶった人は全員0点になり、次のターンおやすみ。'],
-      ['goal',{k:'goal'},'ゴール+10','取った人がいると、みんなの目標の点数が10点ふえる。かぶったら捨て札。'],
+      ['goal',{k:'goal'},'ゴール+10','取った人がいると、みんなの目標の点数が10点ふえる。かぶったら捨て札。1ゲームに1回だけ出る。'],
       ['roul',{k:'roul'},'ルーレット','ちょうど2人が選ぶとルーレット開始。全員が1〜10の数字に自分の点を賭けられる。当たりは5倍、はずれは賭けた点を失う。']]]
   ];
   const body=G.map(([h,list])=>`<h3>${h}</h3><ul class="cat">${list.map(([k,c,t,d])=>`<li class="${cnt[k]?'on':''}">${cnt[k]?`<span class="bd">場に${cnt[k]}枚</span>`:''}${cardHTML({...c,id:'cat_'+k},'done',0)}<span><b>${t}</b>${d}</span></li>`).join('')}</ul>`).join('');
