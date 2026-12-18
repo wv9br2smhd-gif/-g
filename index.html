@@ -290,7 +290,7 @@ const IC={
 };
 const SHIELD=IC.barrier.replace('<svg','<svg class="sh"');
 const SK={
-  zero:{n:'ゼロ',sh:'0',d:'選ぶときに使う。指名した相手の合計点を0にする',tgt:true},
+  zero:{n:'ゼロ',sh:'0',d:'選ぶときに使う。指名した相手の合計点を0にする。取った次のターンしか使えない（使わないと消える）',tgt:true},
   vac:{n:'掃除機',sh:'掃',d:'選ぶときに使う。相手から1〜'+'%H点をランダムで吸い取る',tgt:true},
   rob:{n:'強奪',sh:'奪',d:'選ぶときにセット。自分を入れて2人でかぶったら無理やり奪い取る'},
   rest:{n:'一回休み',sh:'休',d:'選ぶときに使う。指名した相手は次のターンおやすみ',tgt:true},
@@ -337,7 +337,7 @@ function botPick(s,p){
   const rich=others.reduce((a,b)=>s.scores[b.id]>s.scores[a.id]?b:a);
   let skill=null,target=null;
   if(h.vac>0&&s.scores[rich.id]>3&&Math.random()<.6){skill='vac';target=rich.id}
-  else if(h.zero>0&&s.scores[rich.id]>=s.target*.4&&Math.random()<.7){skill='zero';target=rich.id}
+  else if(h.zero>0&&s.scores[rich.id]>0&&Math.random()<.85){skill='zero';target=rich.id}
   else if(h.steal>0&&Math.random()<.4){const rs=others.filter(q=>SKS.some(k=>(s.hands[q.id][k]||0)>0));if(rs.length){skill='steal';target=rs[ri(0,rs.length-1)].id}}
   if(!skill&&h.rest>0&&Math.random()<.35){skill='rest';target=rich.id}
   if(!skill&&h.rob>0&&Math.random()<.4)skill='rob';
@@ -362,6 +362,7 @@ function resolve(st){
     if(pk.skill&&SK[pk.skill].tgt&&(!pk.target||!(pk.target in s.scores)||pk.target===id))pk.skill=null;
     pk.pierce=!!(pk.pierce&&ATK.includes(pk.skill)&&s.hands[id].pierce>0);
   });
+  const zNew={};
   for(const kind of['steal','vac','zero','rest'])Object.entries(picks).forEach(([id,pk])=>{
     if(pk.skill!==kind)return;
     if(!(s.hands[id][kind]>0)){lines.push({t:'',x:nm(id)+'の'+SK[kind].n+'は、スキルを奪われて使えなかった'});return}
@@ -374,8 +375,9 @@ function resolve(st){
     else if(kind==='zero'){const lost=s.scores[t];s.scores[t]=0;lines.push({t:'zero',x:nm(id)+'のゼロ！ '+nm(t)+'は'+lost+'→0点'})}
     else if(kind==='rest'){s.frozen[t]=s.turn+1;lines.push({t:'zero',x:nm(id)+'の一回休み！ '+nm(t)+'は次のターンおやすみ'})}
     else{const ks=SKS.filter(k=>th[k]>0);if(!ks.length){lines.push({t:'',x:nm(id)+'のスキル奪い！ でも'+nm(t)+'は奪えるスキルを持っていなかった'});return}
-      const k=ks[ri(0,ks.length-1)];th[k]--;s.hands[id][k]++;lines.push({t:'zero',x:nm(id)+'のスキル奪い！ '+nm(t)+'から「'+SK[k].n+'」を奪った'})}
+      const k=ks[ri(0,ks.length-1)];th[k]--;s.hands[id][k]++;if(k==='zero')zNew[id]=(zNew[id]||0)+1;lines.push({t:'zero',x:nm(id)+'のスキル奪い！ '+nm(t)+'から「'+SK[k].n+'」を奪った'})}
   });
+  s.players.forEach(p=>{if(isOff(p.id,s))return;const h=s.hands[p.id],old=h.zero-(zNew[p.id]||0);if(old>0){h.zero-=old;lines.push({t:'',x:p.name+'のゼロは期限切れで消えた'})}});
   let rl=null;
   s.cards.forEach(c=>{
     const who=Object.keys(picks).filter(id=>picks[id].card===c.id);if(!who.length)return;
@@ -736,7 +738,7 @@ function home(){
   <div class="panel"><h2>ルール</h2><ul class="rules">
     <li>毎ターン、場に<b>人数＋1枚</b>の新しいカードが出る。全員が同時に1枚えらぶ。かぶったらだれも取れない。</li>
     <li><b>数字</b>：1〜10点。<b>ひとりだけ高い</b>：名前の人だけ高い点、ほかの人は低い点。</li>
-    <li><b>スキルカード</b>：取ると自分のスキル一覧に入る。次からカードを選ぶときに1枚使え、カードを取る前に発動する。<br>ゼロ（相手を0点に）・掃除機（相手から最大で目標の半分を吸い取る）・一回休み（相手を次のターン休ませる）・スキル奪い（相手のスキルを1枚奪う）・強奪（2人でかぶったら奪い取る）・バリア貫通（攻撃と一緒に使うとバリアを無視）・バリア（攻撃を自動で1回防ぐ）。</li>
+    <li><b>スキルカード</b>：取ると自分のスキル一覧に入る。次からカードを選ぶときに1枚使え、カードを取る前に発動する。<br>ゼロ（相手を0点に。取った次のターンしか使えない）・掃除機（相手から最大で目標の半分を吸い取る）・一回休み（相手を次のターン休ませる）・スキル奪い（相手のスキルを1枚奪う）・強奪（2人でかぶったら奪い取る）・バリア貫通（攻撃と一緒に使うとバリアを無視）・バリア（攻撃を自動で1回防ぐ）。</li>
     <li><b>ゴール+10</b>：取った人がいると、みんなの目標の点数が10点ふえる。</li>
     <li><b>一攫千金</b>：目標の半分の点がもらえる。かぶった人は0点になり、次のターンおやすみ。</li>
     <li><b>ルーレット</b>：ちょうど2人が選ぶとルーレット開始。全員が1〜10の数字に自分の点を賭けられる。当たりは5倍、はずれは賭けた点を失う。</li>
@@ -794,7 +796,7 @@ function drawer(){
   const G=[
     ['基本カード',[['num',{k:'num',v:7},'数字（1〜10）','取れたら書いてある点がもらえる。'],
       ['hi',{k:'one',who:'__x',a:9,b:1},'ひとりだけ高い','名前の人だけ高い点、ほかの人は低い点になる。']]],
-    ['スキルカード',[['zero',{k:'sk',s:'zero'},'ゼロ','取ると手札に入る。カードを選ぶときに使い、指名した相手の合計点を0にする。'],
+    ['スキルカード',[['zero',{k:'sk',s:'zero'},'ゼロ','取ると手札に入る。カードを選ぶときに使い、指名した相手の合計点を0にする。取った次のターンしか使えず、使わないと消える。'],
       ['vac',{k:'sk',s:'vac'},'掃除機','取ると手札に入る。選ぶときに使い、相手から1〜'+H+'点をランダムで吸い取る。'],
       ['rob',{k:'sk',s:'rob'},'強奪','取ると手札に入る。選ぶときにセットすると、自分を入れて2人でかぶったときに無理やり奪い取る。'],
       ['rest',{k:'sk',s:'rest'},'一回休み','取ると手札に入る。選ぶときに使い、指名した相手を次のターンおやすみにする。'],
@@ -872,7 +874,7 @@ function board(){
 function handBar(){
   const h=Object.assign(blankHand(),S.hands[me]||{}),use=['zero','vac','rest','steal','rob'].filter(k=>h[k]>0);
   if(!use.length&&!h.barrier&&!h.pierce)return '<p class="handlbl">あなたのスキルカード<small>まだありません。場のスキルカードを取ると、ここに並びます。</small></p>';
-  const sub={zero:'相手を0点に',vac:'相手から吸い取る',rest:'相手を休ませる',steal:'相手のスキルを奪う',rob:'かぶったら奪う'};
+  const sub={zero:'このターンまで',vac:'相手から吸い取る',rest:'相手を休ませる',steal:'相手のスキルを奪う',rob:'かぶったら奪う'};
   const pOk=ATK.includes(selSkill);
   return `<div><p class="handlbl">あなたのスキルカード<small>タップすると、カードを取る前に発動</small></p><div class="handrow">${use.map(k=>`<button class="hc" data-a="usk" data-s="${k}" aria-pressed="${selSkill===k}"><span class="cnt">×${h[k]}</span>${IC[k].replace('<svg','<svg class="si"')}<b>${SK[k].n}</b><span>${sub[k]}</span></button>`).join('')}${h.pierce?`<button class="hc${pOk?'':' pas'}" data-a="upierce" aria-pressed="${pOk&&selPierce}" ${pOk?'':'disabled'}><span class="cnt">×${h.pierce}</span>${IC.pierce.replace('<svg','<svg class="si"')}<b>バリア貫通</b><span>${pOk?'一緒に使う':'攻撃と一緒に'}</span></button>`:''}${h.barrier?`<button class="hc pas" disabled><span class="cnt">×${h.barrier}</span>${IC.barrier.replace('<svg','<svg class="si"')}<b>バリア</b><span>自動で守る</span></button>`:''}</div></div>`;
 }
